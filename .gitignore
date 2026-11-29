@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+.venv/
+Report_Archive/
+Graphs_Logos/
+*.log
+.env
