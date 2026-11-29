@@ -143,22 +143,16 @@ def _trading_takeaways() -> List[str]:
     def rates_credit() -> str:
         """Summarise the current US curve and weekly high-yield credit move."""
         curves = MACRO.get_curve_formations()
-        us_2s10s = curves[
-            (curves["Country"] == "United States") & (curves["Spread"] == "2s10s")
-        ]
+        us_2s10s = curves[(curves["Country"] == "United States") & (curves["Spread"] == "2s10s")]
         credit = MACRO.get_credit_spreads()
         high_yield = credit[credit["Index"].str.contains("high yield", case=False)]
         parts = []
         if not us_2s10s.empty:
             row = us_2s10s.iloc[0]
-            parts.append(
-                f"US 2s10s {row['Basis Points']:+.0f} bp ({row['Curve Formation'].lower()})"
-            )
+            parts.append(f"US 2s10s {row['Basis Points']:+.0f} bp ({row['Curve Formation'].lower()})")
         if not high_yield.empty:
             row = high_yield.iloc[0]
-            parts.append(
-                f"{row['Index']} OAS {row['OAS (bp)']:.0f} bp, 1W {row['1W (bp)']:+.0f} bp"
-            )
+            parts.append(f"{row['Index']} OAS {row['OAS (bp)']:.0f} bp, 1W {row['1W (bp)']:+.0f} bp")
         if not parts:
             raise ValueError("No rates or credit indicators available")
         return "<b>Rates & credit:</b> " + "; ".join(parts) + "."
@@ -216,14 +210,8 @@ def section_energy_dashboard(win: Window) -> List:
         },
     ]
     week = perf["7-Day %"].dropna().sort_values()
-    winners = [
-        f"{name.split(' (', 1)[0]} {value:+.1f}%"
-        for name, value in week.tail(3)[::-1].items()
-    ]
-    losers = [
-        f"{name.split(' (', 1)[0]} {value:+.1f}%"
-        for name, value in week.head(3).items()
-    ]
+    winners = [f"{name.split(' (', 1)[0]} {value:+.1f}%" for name, value in week.tail(3)[::-1].items()]
+    losers = [f"{name.split(' (', 1)[0]} {value:+.1f}%" for name, value in week.head(3).items()]
     lines = [
         f"<b>7-day winners:</b> {', '.join(winners)}.",
         f"<b>7-day losers:</b> {', '.join(losers)}.",
@@ -314,11 +302,7 @@ def section_power_dayahead(win: Window) -> List:
     offpeak_hours = complete_days[~complete_days["Time"].dt.hour.between(8, 19)]
     peak_avg = peak_hours["Price"].mean()
     offpeak_avg = offpeak_hours["Price"].mean()
-    max_row = (
-        complete_days.loc[complete_days["Price"].idxmax()]
-        if not complete_days.empty
-        else None
-    )
+    max_row = complete_days.loc[complete_days["Price"].idxmax()] if not complete_days.empty else None
     stress_lines = []
     if not complete_days.empty:
         stress_lines.append(
@@ -419,9 +403,7 @@ def section_energy_risk(win: Window) -> List:
         ),
     ]
     corr = MARKET.get_correlation_matrix()
-    history = MARKET.get_price_history(
-        cfg.CORRELATION_TICKERS, cfg.CORRELATION_DAYS + 60
-    )
+    history = MARKET.get_price_history(cfg.CORRELATION_TICKERS, cfg.CORRELATION_DAYS + 60)
     returns = history.pct_change().dropna()
     recent, prior = returns.tail(30), returns.iloc[-60:-30]
     pairs = [
@@ -437,11 +419,7 @@ def section_energy_risk(win: Window) -> List:
         if left not in recent or right not in recent:
             continue
         now_corr = recent[left].corr(recent[right])
-        old_corr = (
-            prior[left].corr(prior[right])
-            if left in prior and right in prior
-            else float("nan")
-        )
+        old_corr = prior[left].corr(prior[right]) if left in prior and right in prior else float("nan")
         relation_rows.append(
             {
                 "Pair": f"{left} / {right}",
@@ -450,10 +428,7 @@ def section_energy_risk(win: Window) -> List:
                 "Change": now_corr - old_corr if pd.notna(old_corr) else float("nan"),
             }
         )
-    relation = _fmt_cols(
-        pd.DataFrame(relation_rows),
-        {"Recent 30d": "{:+.2f}", "Prior 30d": "{:+.2f}", "Change": "{:+.2f}"},
-    )
+    relation = _fmt_cols(pd.DataFrame(relation_rows), {"Recent 30d": "{:+.2f}", "Prior 30d": "{:+.2f}", "Change": "{:+.2f}"})
     out += [
         Spacer(1, 6),
         st.heading(
@@ -461,15 +436,8 @@ def section_energy_risk(win: Window) -> List:
             f"Daily returns, last {cfg.CORRELATION_DAYS} days",
         ),
         *_chart_or_note(st.heatmap_chart(corr), "Correlation.png", height=420),
-        st.heading(
-            "Cross-Market Signal Changes",
-            "Daily return correlations: latest 30 trading days vs prior 30",
-        ),
-        st.build_table(
-            relation,
-            st.table_style_eurex_events,
-            col_widths=_equal_widths(relation, 130),
-        ),
+        st.heading("Cross-Market Signal Changes", "Daily return correlations: latest 30 trading days vs prior 30"),
+        st.build_table(relation, st.table_style_eurex_events, col_widths=_equal_widths(relation, 130)),
         st.source_note(
             "Yahoo Finance. Values near +1 moved together; near -1 moved oppositely; near 0 had little linear co-movement. Correlation describes the sample and is not predictive."
         ),
@@ -602,9 +570,7 @@ def section_positioning(win: Window) -> List:
             + ". Extremes can increase squeeze or liquidation risk; they are not directional signals on their own."
         ]
         if not crowded.empty
-        else [
-            "No listed market is currently below the 10th or above the 90th percentile of its three-year managed-money net position."
-        ]
+        else ["No listed market is currently below the 10th or above the 90th percentile of its three-year managed-money net position."]
     )
     out: List = [
         st.heading("Positioning", "CFTC disaggregated futures-only, managed money"),
@@ -744,13 +710,8 @@ def section_energy_news(win: Window) -> List:
     body = [st.note("No energy news available.")] if news.empty else []
     if not news.empty:
         topic_counts = news["Topic"].value_counts()
-        summary = ", ".join(
-            f"{topic}: {count}" for topic, count in topic_counts.items()
-        )
-        body += [
-            st.note(f"<b>Headline mix by topic:</b> {summary}."),
-            st.build_news_table(news),
-        ]
+        summary = ", ".join(f"{topic}: {count}" for topic, count in topic_counts.items())
+        body += [st.note(f"<b>Headline mix by topic:</b> {summary}."), st.build_news_table(news)]
     return [
         st.heading(
             "Energy Headlines",
@@ -900,21 +861,9 @@ def section_gas_storage(win: Window) -> List:
         logger.info("Gas storage weather context skipped: %s", exc)
     scenarios = pd.DataFrame(
         [
-            {
-                "Scenario": "Colder weather",
-                "Assumption": "Heating demand runs above the current outlook",
-                "Directional read": "More gas burn; tighter prompt gas and power balance",
-            },
-            {
-                "Scenario": "Lower wind",
-                "Assumption": "German wind output falls 5 GW, all else equal",
-                "Directional read": "Residual load rises 5 GW; see empirical power sensitivity below",
-            },
-            {
-                "Scenario": "Tighter storage",
-                "Assumption": "EU fill is below its 5-year norm and net withdrawals persist",
-                "Directional read": "Less storage buffer; greater exposure to supply or weather shocks",
-            },
+            {"Scenario": "Colder weather", "Assumption": "Heating demand runs above the current outlook", "Directional read": "More gas burn; tighter prompt gas and power balance"},
+            {"Scenario": "Lower wind", "Assumption": "German wind output falls 5 GW, all else equal", "Directional read": "Residual load rises 5 GW; see empirical power sensitivity below"},
+            {"Scenario": "Tighter storage", "Assumption": "EU fill is below its 5-year norm and net withdrawals persist", "Directional read": "Less storage buffer; greater exposure to supply or weather shocks"},
         ]
     )
     out += [
@@ -996,7 +945,7 @@ def section_lng(win: Window) -> List:
                 f"{first['Send-out GWh/d'] / first['30d avg'] - 1:+.0%} versus the 30-day average, at "
                 f"{first['Utilisation %']:.0f}% of reference send-out capacity (DTRS).",
                 f"The latest 7-day average was {sendout_7d:,.0f} GWh/d versus {sendout_prev7d:,.0f} GWh/d in the preceding week "
-                f"({sendout_7d - sendout_prev7d:+,.0f} GWh/d). Rising send-out can ease storage withdrawals, subject to demand and pipeline supply.",
+                f"({sendout_7d - sendout_prev7d:+,.0f} GWh/d). Rising send-out can ease storage withdrawals, subject to demand and pipeline supply."
             ]
         ),
         st.source_note(
@@ -1273,8 +1222,8 @@ def section_entsoe_accuracy(win: Window) -> List:
                 f"Wind forecast error: mean absolute {mae:.1f} GW, bias {bias:+.1f} GW (positive = forecast too high); "
                 f"largest hourly miss {abs(gw.loc[worst, 'Wind fc'] - gw.loc[worst, 'Wind act']):.1f} GW on {worst:%a %d.%m. %H:%M}. "
                 "A persistent bias moves intraday and imbalance prices.",
-                f"Historical 90th-percentile absolute error: wind {wind_abs.quantile(0.9):.1f} GW, "
-                f"solar {solar_abs.quantile(0.9):.1f} GW. Treat this as an empirical uncertainty range, not a confidence interval for the next forecast.",
+                f"Historical 90th-percentile absolute error: wind {wind_abs.quantile(.9):.1f} GW, "
+                f"solar {solar_abs.quantile(.9):.1f} GW. Treat this as an empirical uncertainty range, not a confidence interval for the next forecast."
             ]
         ),
         st.source_note(
@@ -1551,9 +1500,7 @@ def section_economic_calendar(win: Window) -> List:
     if cal.empty:
         return [
             st.heading("Economic Calendar: Releases", "Upcoming macro events"),
-            st.note(
-                "No high or middle-importance releases returned for the reporting window."
-            ),
+            st.note("No high or middle-importance releases returned for the reporting window."),
             st.source_note("TradingView economic calendar."),
         ]
     cols = [c for c in cfg.ECON_CALENDAR_COLUMNS if c in cal.columns]
@@ -1849,6 +1796,11 @@ def build_report(win: Window) -> ReportFiles:
         topMargin=0.85 * inch,
         bottomMargin=0.8 * inch,
     ).build(story, onFirstPage=first, onLaterPages=later)
+    if not pdf_path.is_file() or pdf_path.stat().st_size < 1024:
+        raise RuntimeError(f"Generated PDF is missing or unexpectedly small: {pdf_path}")
+    with pdf_path.open("rb") as pdf_file:
+        if pdf_file.read(5) != b"%PDF-":
+            raise RuntimeError(f"Generated file is not a valid PDF: {pdf_path}")
     logger.info("PDF written: %s", pdf_path)
 
     # HTML e-mail body (same flowables, rendered through their HTML twins)
@@ -1857,7 +1809,9 @@ def build_report(win: Window) -> ReportFiles:
     for max_rows in (
         cfg.HTML_ROW_STEPS
     ):  # shrink long tables until the e-mail HTML stays below Gmail's clipping limit
-        html = st.html_report(built, cw_label, win["date_label"], preheader, max_rows)
+        html = st.html_report(
+            built, cw_label, win["date_label"], preheader, max_rows
+        )
         if (
             len(
                 re.sub(r"@@IMG:[^@]*@@", "cid:chart00000@newsletter", html).encode(

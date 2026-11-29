@@ -150,7 +150,7 @@ class EmailNotifier:
                         path = Path(image_source)
                         content_type, _ = mimetypes.guess_type(path.name)
                         subtype = (
-                            content_type.split("/", 1)
+                            content_type.split("/", 1)[1]
                             if content_type and content_type.startswith("image/")
                             else None
                         )
@@ -178,7 +178,7 @@ class EmailNotifier:
                 path = Path(attachment_path)
                 content_type, _ = mimetypes.guess_type(path.name)
                 subtype = (
-                    content_type.split("/", 1)
+                    content_type.split("/", 1)[1]
                     if content_type and content_type.startswith("application/")
                     else "octet-stream"
                 )
