@@ -216,9 +216,17 @@ def section_energy_dashboard(win: Window) -> List:
         },
     ]
     week = perf["7-Day %"].dropna().sort_values()
+    winners = [
+        f"{name.split(' (', 1)[0]} {value:+.1f}%"
+        for name, value in week.tail(3)[::-1].items()
+    ]
+    losers = [
+        f"{name.split(' (', 1)[0]} {value:+.1f}%"
+        for name, value in week.head(3).items()
+    ]
     lines = [
-        f"<b>7-day winners:</b> {', '.join(f'{n.split(' (')[0]} {v:+.1f}%' for n, v in week.tail(3)[::-1].items())}.",
-        f"<b>7-day losers:</b> {', '.join(f'{n.split(' (')[0]} {v:+.1f}%' for n, v in week.head(3).items())}.",
+        f"<b>7-day winners:</b> {', '.join(winners)}.",
+        f"<b>7-day losers:</b> {', '.join(losers)}.",
     ]
     if not da.empty:
         t = da[da["Time"].dt.normalize() == da["Time"].dt.normalize().max()]
