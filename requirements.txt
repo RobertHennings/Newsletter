@@ -1,0 +1,17 @@
+pandas>=2.2
+numpy
+requests
+yfinance>=0.2.40
+plotly>=5.20
+streamlit>=1.38
+kaleido>=1.0
+reportlab
+feedparser
+beautifulsoup4
+lxml
+xlrd>=2.0
+openpyxl
+pillow
+FinNews                 # CNBC / WSJ / FT / Reuters feeds
+setuptools<81           # FinNews needs pkg_resources
+energyquantified        # only used when EQ_API_KEY is set

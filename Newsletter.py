@@ -1,0 +1,1929 @@
+"""Main entry point: pull data -> style it -> build the PDF newsletter -> (optionally) e-mail it.
+
+Run:  python Newsletter.py            (build only, unless config.SEND_EMAIL = True)
+      python Newsletter.py --send     (build and send)
+Each section is isolated: if one data source fails, it is logged and skipped.
+"""
+
+import argparse
+import os
+import re
+import smtplib
+import warnings
+from pathlib import Path
+from typing import Any, Callable, Dict, List, NamedTuple, Tuple
+
+import numpy as np
+import pandas as pd
+import plotly.graph_objects as go
+from reportlab.lib.units import inch
+from reportlab.platypus import (
+    CondPageBreak,
+    KeepTogether,
+    PageBreak,
+    SimpleDocTemplate,
+    Spacer,
+)
+
+import config as cfg
+import data_loading as dl
+import news_rss_feed_client as feeds
+import styling as st
+from data_loading import MissingApiKey, load_env_file
+from util import (
+    build_email_message,
+    create_sub_folders,
+    email_subject,
+    filter_deliverable_bonds,
+    get_report_window,
+    logger,
+    prepare_futures_plot_data,
+    setup_logging,
+    truncate,
+)
+
+# Data loaders: standalone classes, configured from config.py (see data_loading.py / README)
+MARKET = dl.MarketDataLoader.from_config(cfg)
+MACRO = dl.MacroDataLoader.from_config(cfg)
+POWER = dl.PowerDataLoader.from_config(cfg, market=MARKET)
+FUNDAMENTALS = dl.EnergyFundamentalsLoader.from_config(cfg)
+NEWS = feeds.NewsFeedClient.from_config(cfg)
+WEATHER = dl.WeatherDataLoader.from_config(cfg)
+# API-key loaders: need keys in the environment / .env (see .env.example); their sections are skipped until then
+GAS = dl.GasStorageLoader.from_config(cfg)
+ENTSOE = dl.EntsoeLoader.from_config(cfg)
+EQ = dl.EnergyQuantifiedLoader.from_config(cfg)
+
+Window = Dict[str, Any]  # output of util.get_report_window
+
+warnings.filterwarnings("ignore", category=UserWarning, module="FinNews")
+
+
+def _chart_or_note(fig: go.Figure, filename: str, height: int = 0) -> List:
+    """Export the figure and return it as a PDF image, or a short note if export failed."""
+    img = st.chart_image(st.save_figure(fig, filename, height or None))
+    return (
+        [img]
+        if img
+        else [st.note("Chart could not be rendered (is kaleido installed?).")]
+    )
+
+
+# ----------------------------------------------------------------------------
+# ENERGY sections
+# ----------------------------------------------------------------------------
+def _trading_takeaways() -> List[str]:
+    """Auto-generated trading observations from the analytics loaders; each one is skipped on failure."""
+    out: List[str] = []
+
+    def add(fn: Callable[[], str]) -> None:
+        """Run one takeaway builder, ignoring failures."""
+        try:
+            out.append(fn())
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Takeaway skipped: %s", exc)
+
+    def storage() -> str:
+        """US crude and gas storage vs 5-year average."""
+        eia = FUNDAMENTALS.get_eia_summary().set_index("Series")
+        parts = [
+            f"{k.replace('US ', '')} {eia.loc[k, 'vs 5y avg %']:+.1f}%"
+            for k in cfg.EIA_BAND_SERIES
+            if k in eia.index
+        ]
+        return "<b>US stocks vs 5y average:</b> " + ", ".join(parts) + "."
+
+    def curves() -> str:
+        """Curve shape of WTI and Henry Hub."""
+        cs = {
+            l: MARKET.get_commodity_futures_curve(r, l)
+            for l, r in cfg.COMMODITY_FUTURES.items()
+        }
+        t = MARKET.get_curve_structure(cs)
+        return (
+            "<b>Curve shape (M12 vs front):</b> "
+            + ", ".join(
+                f"{r['Market'].split(' (')[0]} {r['Shape (M12)'].lower()} ({r['M12 vs front %']:+.1f}%)"
+                for _, r in t.iterrows()
+            )
+            + "."
+        )
+
+    def positioning() -> str:
+        """Managed money percentile extremes."""
+        p = FUNDAMENTALS.get_positioning_summary(FUNDAMENTALS.get_cftc_positioning())
+        return (
+            "<b>Managed money (3y percentile of net position):</b> "
+            + ", ".join(
+                f"{r['Market']} {r['3y percentile']:.0f}" for _, r in p.iterrows()
+            )
+            + "."
+        )
+
+    def spark() -> str:
+        """Clean spark spread 7d vs 30d."""
+        c = POWER.get_clean_spark_spread()["Clean spark spread"].dropna()
+        return f"<b>Clean spark spread:</b> 7-day average {c.tail(7).mean():,.0f} vs 30-day {c.tail(30).mean():,.0f} EUR/MWh."
+
+    def negatives() -> str:
+        """Negative-price hours in the last 30 days."""
+        pf = POWER.get_power_fundamentals()
+        w = pf[pf["Time"] > pf["Time"].max() - pd.Timedelta(days=30)]
+        return f"<b>German day-ahead:</b> {int((w['Price'] < 0).sum())} negative-price hours in the last 30 days."
+
+    def vol() -> str:
+        """Instrument with the highest volatility percentile."""
+        r = (
+            MARKET.get_market_risk_table(cfg.ENERGY_FUTURES)
+            .sort_values("Vol pctl")
+            .iloc[-1]
+        )
+        return f"<b>Volatility:</b> {r['Instrument']} is at the {r['Vol pctl']:.0f}th percentile of its 2-year realised-vol range ({r[f'{cfg.VOL_WINDOW}d Vol %']:.0f}%)."
+
+    def rates_credit() -> str:
+        """Summarise the current US curve and weekly high-yield credit move."""
+        curves = MACRO.get_curve_formations()
+        us_2s10s = curves[(curves["Country"] == "United States") & (curves["Spread"] == "2s10s")]
+        credit = MACRO.get_credit_spreads()
+        high_yield = credit[credit["Index"].str.contains("high yield", case=False)]
+        parts = []
+        if not us_2s10s.empty:
+            row = us_2s10s.iloc[0]
+            parts.append(f"US 2s10s {row['Basis Points']:+.0f} bp ({row['Curve Formation'].lower()})")
+        if not high_yield.empty:
+            row = high_yield.iloc[0]
+            parts.append(f"{row['Index']} OAS {row['OAS (bp)']:.0f} bp, 1W {row['1W (bp)']:+.0f} bp")
+        if not parts:
+            raise ValueError("No rates or credit indicators available")
+        return "<b>Rates & credit:</b> " + "; ".join(parts) + "."
+
+    for fn in (storage, curves, positioning, spark, negatives, vol, rates_credit):
+        add(fn)
+    return out
+
+
+def section_energy_dashboard(win: Window) -> List:
+    """Headline tiles (oil, gas, power, spreads) and an automatic 'key moves' list."""
+    perf = MARKET.get_performance_table(cfg.ENERGY_FUTURES)
+    spreads = MARKET.get_energy_spreads(30)
+    da = POWER.get_day_ahead_prices()
+    day_avg = da.groupby(da["Time"].dt.normalize())["Price"].mean()
+    today_avg = day_avg.get(win["today"])
+    next_avg = day_avg.get(win["today"] + pd.Timedelta(days=1))
+
+    def tile(name: str, label: str, decimals: int = 2) -> Dict[str, Any]:
+        """KPI tile for one instrument of the performance table."""
+        row = perf.loc[name]
+        return {
+            "label": label,
+            "value": f"{row['Price']:,.{decimals}f}",
+            "change": row["1-Day %"],
+            "caption": "1D",
+        }
+
+    tiles1 = [
+        tile("Brent Crude (USD/bbl)", "Brent USD/bbl"),
+        tile("WTI Crude (USD/bbl)", "WTI USD/bbl"),
+        tile("Henry Hub Gas (USD/MMBtu)", "Henry Hub USD/MMBtu", 3),
+        tile("TTF Gas (EUR/MWh)", "TTF EUR/MWh"),
+    ]
+    tiles2 = [
+        {
+            "label": "DE day-ahead, today avg EUR/MWh",
+            "value": f"{today_avg:,.0f}" if today_avg == today_avg else "n/a",
+        },
+        {
+            "label": "DE day-ahead, tomorrow avg EUR/MWh",
+            "value": f"{next_avg:,.0f}" if next_avg is not None else "pending",
+            "change": (next_avg / today_avg - 1) * 100
+            if next_avg is not None and today_avg
+            else None,
+            "caption": "vs today",
+        },
+        {
+            "label": "3-2-1 crack USD/bbl",
+            "value": f"{spreads.iloc[:, 0].dropna().iloc[-1]:,.1f}",
+        },
+        {
+            "label": "TTF - HH USD/MMBtu",
+            "value": f"{spreads.iloc[:, 2].dropna().iloc[-1]:,.1f}",
+        },
+    ]
+    week = perf["7-Day %"].dropna().sort_values()
+    lines = [
+        f"<b>7-day winners:</b> {', '.join(f'{n.split(' (')[0]} {v:+.1f}%' for n, v in week.tail(3)[::-1].items())}.",
+        f"<b>7-day losers:</b> {', '.join(f'{n.split(' (')[0]} {v:+.1f}%' for n, v in week.head(3).items())}.",
+    ]
+    if not da.empty:
+        t = da[da["Time"].dt.normalize() == da["Time"].dt.normalize().max()]
+        lines.append(
+            f"<b>Power:</b> latest day-ahead curve ({t['Time'].iloc[0]:%d.%m.}) peaks at "
+            f"{t['Price'].max():,.0f} EUR/MWh ({t.loc[t['Price'].idxmax(), 'Time']:%H:%M}) and troughs at "
+            f"{t['Price'].min():,.0f} EUR/MWh ({t.loc[t['Price'].idxmin(), 'Time']:%H:%M})."
+        )
+    return [
+        st.heading(
+            "Executive Summary & Energy Dashboard",
+            f"Prices as of last close, {win['date_label']}",
+        ),
+        st.kpi_tiles(tiles1),
+        Spacer(1, 6),
+        st.kpi_tiles(tiles2),
+        Spacer(1, 10),
+        *st.bullets(lines),
+        Spacer(1, 6),
+        st.note("<b>Trading takeaways</b>"),
+        *st.bullets(_trading_takeaways()),
+        st.source_note(
+            "Yahoo Finance (futures, 1-day change), Energy-Charts / Fraunhofer ISE (power day-ahead)."
+        ),
+    ]
+
+
+def section_energy_prices(win: Window) -> List:
+    """Rebased energy price chart plus the energy performance table."""
+    rebased = MARKET.get_rebased_prices(
+        {n: cfg.ENERGY_FUTURES[n] for n in cfg.ENERGY_REBASE_NAMES}
+    )
+    fig = st.line_chart(
+        rebased, "Date", "Index", "Instrument", title_y="Index (start = 100)"
+    )
+    sections = {
+        t: MARKET.get_performance_table(d)
+        for t, d in cfg.ENERGY_PERFORMANCE_GROUP.items()
+    }
+    return [
+        st.heading(
+            "Energy Prices", f"Rebased to 100, last {cfg.ENERGY_REBASE_DAYS} days"
+        ),
+        *_chart_or_note(fig, "EnergyRebased.png"),
+        st.source_note("Yahoo Finance."),
+        st.heading("Energy Performance"),
+        st.build_performance_table(sections),
+        st.source_note(
+            "Yahoo Finance; 7D/30D use calendar days, YtD vs prior year-end close. Carbon ETC is a proxy, not the EUA futures price."
+        ),
+    ]
+
+
+def section_energy_spreads(win: Window) -> List:
+    """Crack spread, Brent-WTI and TTF-Henry Hub spread panels."""
+    spreads = MARKET.get_energy_spreads()
+    fig = st.panel_chart(spreads)
+    return [
+        st.heading("Energy Spreads", f"Last {cfg.SPREAD_HISTORY_DAYS} days"),
+        *_chart_or_note(fig, "EnergySpreads.png", height=640),
+        st.source_note(
+            "Yahoo Finance, own calculation. 3-2-1 crack = (2 RBOB + 1 heating oil, x42 gal) - 3 WTI, per barrel of crude; "
+            "TTF converted at spot EUR/USD and 0.293071 MWh/MMBtu."
+        ),
+    ]
+
+
+def section_power_dayahead(win: Window) -> List:
+    """Hourly day-ahead price profiles (overlay of days) and a summary table."""
+    da = POWER.get_day_ahead_prices()
+    da["Day"] = da["Time"].dt.strftime("%a %d.%m.")
+    da["Hour"] = da["Time"].dt.hour
+    fig = st.line_chart(da, "Hour", "Price", "Day", end_labels=False, title_y="EUR/MWh")
+    fig.update_xaxes(dtick=2)
+    peak = da[(da["Hour"] >= 8) & (da["Hour"] < 20)]
+    summary = (
+        da.groupby("Day", sort=False)["Price"]
+        .agg(Base="mean", Min="min", Max="max")
+        .round(1)
+    )
+    summary["Peak (08-20)"] = peak.groupby("Day", sort=False)["Price"].mean().round(1)
+    summary = summary[["Base", "Peak (08-20)", "Min", "Max"]].reset_index()
+    complete_days = da[da["Time"].dt.normalize() < da["Time"].dt.normalize().max()]
+    peak_hours = complete_days[complete_days["Time"].dt.hour.between(8, 19)]
+    offpeak_hours = complete_days[~complete_days["Time"].dt.hour.between(8, 19)]
+    peak_avg = peak_hours["Price"].mean()
+    offpeak_avg = offpeak_hours["Price"].mean()
+    max_row = complete_days.loc[complete_days["Price"].idxmax()] if not complete_days.empty else None
+    stress_lines = []
+    if not complete_days.empty:
+        stress_lines.append(
+            f"Across {complete_days['Time'].dt.normalize().nunique()} complete days, peak averaged {peak_avg:,.1f} EUR/MWh "
+            f"versus off-peak {offpeak_avg:,.1f} EUR/MWh (spread {peak_avg - offpeak_avg:+,.1f}); "
+            f"{int((complete_days['Price'] < 0).sum())} negative-price hours."
+        )
+        stress_lines.append(
+            f"Highest hourly price was {max_row['Price']:,.1f} EUR/MWh at {max_row['Time']:%d.%m. %H:%M}."
+        )
+    return [
+        st.heading(
+            "Power: German Day-Ahead", "Hourly prices, bidding zone DE-LU, EUR/MWh"
+        ),
+        *_chart_or_note(fig, "PowerDayAhead.png"),
+        st.build_table(
+            summary, st.table_style_eurex_events, col_widths=[st.CONTENT_WIDTH / 5] * 5
+        ),
+        *st.bullets(stress_lines),
+        st.source_note(
+            "Energy-Charts / Fraunhofer ISE (EPEX SPOT day-ahead auction, 15-min values averaged to hours)."
+        ),
+    ]
+
+
+def section_power_generation(win: Window) -> List:
+    """Stacked daily generation mix for Germany."""
+    gen = POWER.get_power_generation()
+    fig = st.bar_chart(
+        gen,
+        "Date",
+        "GW",
+        "Technology",
+        cfg.POWER_COLOR_MAP,
+        barmode="stack",
+        labels=False,
+        title_y="GW (daily avg)",
+    )
+    avg = gen.groupby("Technology")["GW"].mean()
+    res = avg[["Wind", "Solar", "Hydro", "Biomass"]].sum() / avg.sum() * 100
+    return [
+        st.heading(
+            "Power: German Generation Mix",
+            f"Daily average net generation, last {cfg.POWER_GENERATION_DAYS} days",
+        ),
+        *_chart_or_note(fig, "PowerGeneration.png"),
+        *st.bullets(
+            [
+                f"Renewables (wind, solar, hydro, biomass) provided {res:.0f}% of net generation over the period; "
+                f"gas {avg['Gas'] / avg.sum() * 100:.0f}%, lignite and hard coal {(avg['Lignite'] + avg['Hard coal']) / avg.sum() * 100:.0f}%."
+            ]
+        ),
+        st.source_note("Energy-Charts / Fraunhofer ISE, public net generation."),
+    ]
+
+
+def _fmt_cols(df: pd.DataFrame, spec: Dict[str, str]) -> pd.DataFrame:
+    """Return a copy of df with the given columns formatted as strings (spec: column -> format string)."""
+    out = df.copy()
+    for col, fmt in spec.items():
+        if col in out:
+            out[col] = out[col].map(lambda v, f=fmt: "" if pd.isna(v) else f.format(v))
+    return out
+
+
+def _equal_widths(df: pd.DataFrame, first: float = 0.0) -> List[float]:
+    """Column widths filling the content width; optional wider first column (in points)."""
+    n = len(df.columns)
+    if first:
+        return [first] + [(st.CONTENT_WIDTH - first) / (n - 1)] * (n - 1)
+    return [st.CONTENT_WIDTH / n] * n
+
+
+def section_energy_risk(win: Window) -> List:
+    """Volatility / range / trend table and a return correlation heatmap."""
+    risk = MARKET.get_market_risk_table(cfg.ENERGY_FUTURES)
+    shown = _fmt_cols(
+        risk,
+        {
+            "Price": "{:,.2f}",
+            f"{cfg.VOL_WINDOW}d Vol %": "{:.1f}",
+            "Vol pctl": "{:.0f}",
+            "52w pos. %": "{:.0f}",
+            "vs 50d MA %": "{:+.1f}%",
+        },
+    )
+    out: List = [
+        st.heading(
+            "Risk Monitor",
+            f"Realised volatility, range position and trend, {cfg.VOL_WINDOW}-day window",
+        ),
+        st.build_table(
+            shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 130)
+        ),
+        st.source_note(
+            "Yahoo Finance, own calculation. Vol = annualised standard deviation of daily log returns; percentile vs ~2 years of history; "
+            "range position: 0 = 52-week low, 100 = 52-week high."
+        ),
+    ]
+    corr = MARKET.get_correlation_matrix()
+    history = MARKET.get_price_history(cfg.CORRELATION_TICKERS, cfg.CORRELATION_DAYS + 60)
+    returns = history.pct_change().dropna()
+    recent, prior = returns.tail(30), returns.iloc[-60:-30]
+    pairs = [
+        ("Brent", "WTI"),
+        ("Brent", "Heating Oil"),
+        ("TTF", "Henry Hub"),
+        ("TTF", "Carbon ETC"),
+        ("Brent", "Energy Equities"),
+        ("TTF", "EUR/USD"),
+    ]
+    relation_rows = []
+    for left, right in pairs:
+        if left not in recent or right not in recent:
+            continue
+        now_corr = recent[left].corr(recent[right])
+        old_corr = prior[left].corr(prior[right]) if left in prior and right in prior else float("nan")
+        relation_rows.append(
+            {
+                "Pair": f"{left} / {right}",
+                "Recent 30d": now_corr,
+                "Prior 30d": old_corr,
+                "Change": now_corr - old_corr if pd.notna(old_corr) else float("nan"),
+            }
+        )
+    relation = _fmt_cols(pd.DataFrame(relation_rows), {"Recent 30d": "{:+.2f}", "Prior 30d": "{:+.2f}", "Change": "{:+.2f}"})
+    out += [
+        Spacer(1, 6),
+        st.heading(
+            "Cross-Asset Correlation",
+            f"Daily returns, last {cfg.CORRELATION_DAYS} days",
+        ),
+        *_chart_or_note(st.heatmap_chart(corr), "Correlation.png", height=420),
+        st.heading("Cross-Market Signal Changes", "Daily return correlations: latest 30 trading days vs prior 30"),
+        st.build_table(relation, st.table_style_eurex_events, col_widths=_equal_widths(relation, 130)),
+        st.source_note(
+            "Yahoo Finance. Values near +1 moved together; near -1 moved oppositely; near 0 had little linear co-movement. Correlation describes the sample and is not predictive."
+        ),
+    ]
+    return out
+
+
+def section_curve_structure(win: Window) -> List:
+    """Forward curves of WTI and Henry Hub plus a contango / backwardation summary table."""
+    out: List = [
+        st.heading(
+            "Forward Curves & Term Structure", "Latest settlement per contract month"
+        )
+    ]
+    curves: Dict[str, pd.DataFrame] = {}
+    for label, root in cfg.COMMODITY_FUTURES.items():
+        curve = MARKET.get_commodity_futures_curve(root, label)
+        curves[label] = curve
+        fig = st.line_chart(
+            curve, "Expiry", "Close", "Underlying", markers=True, end_labels=False
+        )
+        out += _chart_or_note(fig, f"Curve_{root}.png", height=300)
+    summary = _fmt_cols(
+        MARKET.get_curve_structure(curves),
+        {
+            "Front": "{:,.2f}",
+            "M3 vs front %": "{:+.1f}%",
+            "M6 vs front %": "{:+.1f}%",
+            "M12 vs front %": "{:+.1f}%",
+            "Front 1W %": "{:+.1f}%",
+            "M6 spread 1W change (pp)": "{:+.1f} pp",
+        },
+    )
+    if not summary.empty:
+        out += [
+            st.build_table(
+                summary,
+                st.table_style_eurex_events,
+                col_widths=_equal_widths(summary, 130),
+            )
+        ]
+    return out + [
+        st.source_note(
+            "Yahoo Finance (NYMEX contracts); weekly changes compare with the close five trading sessions earlier where available. Missing contracts are omitted. M12 uses the last listed contract if fewer than 12 are available. Contango = deferred contracts above front "
+            "(storage / weak prompt demand); backwardation = tight prompt market."
+        )
+    ]
+
+
+def section_us_fundamentals(win: Window) -> List:
+    """EIA weekly inventories vs the 5-year average, with seasonal band charts."""
+    summary = FUNDAMENTALS.get_eia_summary()
+    shown = _fmt_cols(
+        summary,
+        {
+            "Level": "{:,.1f}",
+            "w/w": "{:+,.1f}",
+            "5y avg": "{:,.1f}",
+            "vs 5y avg %": "{:+.1f}%",
+        },
+    )
+    out: List = [
+        st.heading(
+            "US Fundamentals", "EIA weekly petroleum status and natural gas storage"
+        ),
+        st.build_table(
+            shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 140)
+        ),
+    ]
+    for label in cfg.EIA_BAND_SERIES:
+        try:
+            unit = cfg.EIA_SERIES[label][3]
+            band = FUNDAMENTALS.get_eia_seasonal_band(label)
+            out += [
+                Spacer(1, 6),
+                st.note(
+                    f"<b>{label}</b> ({unit}): current year vs {cfg.EIA_BAND_YEARS}-year range"
+                ),
+                *_chart_or_note(
+                    st.band_chart(band, unit),
+                    f"EIA_{abs(hash(label)) % 10000}.png",
+                    height=300,
+                ),
+            ]
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("EIA band %s skipped: %s", label, exc)
+    return out + [
+        st.source_note(
+            "US Energy Information Administration. Stocks in the table are in the unit shown; 5y average = same ISO week, prior five years."
+        )
+    ]
+
+
+def section_positioning(win: Window) -> List:
+    """CFTC managed-money positioning summary and net position history."""
+    pos = FUNDAMENTALS.get_cftc_positioning()
+    summ = FUNDAMENTALS.get_positioning_summary(pos)
+    shown = _fmt_cols(
+        summ,
+        {
+            "Net (contracts)": "{:,.0f}",
+            "w/w": "{:+,.0f}",
+            "Net % OI": "{:+.1f}%",
+            "3y percentile": "{:.0f}",
+        },
+    )
+    panels = []
+    for m in cfg.CFTC_PLOT_MARKETS:
+        g = (
+            pos[pos["Market"] == m]
+            .set_index("Date")[["Net"]]
+            .rename(columns={"Net": m})
+        )
+        if not g.empty:
+            panels.append(
+                {
+                    "title": f"{m}: managed-money net position (contracts)",
+                    "df": g,
+                    "colors": [cfg.NAVY if i == 0 else cfg.TEAL for i in range(1)],
+                }
+            )
+    crowded = summ[(summ["3y percentile"] >= 90) | (summ["3y percentile"] <= 10)]
+    positioning_note = (
+        [
+            "Positioning extremes: "
+            + "; ".join(
+                f"{r['Market']} at {r['3y percentile']:.0f}th percentile (weekly net change {r['w/w']:+,.0f} contracts)"
+                for _, r in crowded.iterrows()
+            )
+            + ". Extremes can increase squeeze or liquidation risk; they are not directional signals on their own."
+        ]
+        if not crowded.empty
+        else ["No listed market is currently below the 10th or above the 90th percentile of its three-year managed-money net position."]
+    )
+    out: List = [
+        st.heading("Positioning", "CFTC disaggregated futures-only, managed money"),
+        st.build_table(
+            shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 130)
+        ),
+        *st.bullets(positioning_note),
+    ]
+    if panels:
+        out += [
+            Spacer(1, 6),
+            *_chart_or_note(
+                st.multi_panel_chart(panels, "{:,.0f}"),
+                "CFTCNet.png",
+                height=200 + 190 * len(panels),
+            ),
+        ]
+    return out + [
+        st.source_note(
+            "CFTC Commitments of Traders (Tuesday positions, published Friday). Percentile ranks the net position within the last 3 years; "
+            "extremes (below 10 or above 90) often precede squeezes or liquidation."
+        )
+    ]
+
+
+def section_power_fundamentals(win: Window) -> List:
+    """German price statistics and the relation of price to renewable share and residual load."""
+    pf = POWER.get_power_fundamentals()
+    stats = _fmt_cols(
+        POWER.get_power_price_stats(pf),
+        {"Avg": "{:,.1f}", "P10": "{:,.1f}", "P90": "{:,.1f}", "Max": "{:,.0f}"},
+    )
+    pf = pf.copy()
+    pf["Bucket"] = pd.cut(
+        pf["Residual"],
+        bins=[-100, 15, 25, 35, 45, 100],
+        labels=["< 15 GW", "15-25", "25-35", "35-45", "> 45 GW"],
+    )
+    by = (
+        pf.groupby("Bucket", observed=True)["Price"]
+        .agg(["mean", "count"])
+        .reset_index()
+    )
+    by["mean"] = by["mean"].round(1)
+    by["Bucket"] = by["Bucket"].astype(str)
+    by["Share of hours"] = (by["count"] / by["count"].sum() * 100).round(0)
+    fig = st.bar_chart(
+        by.assign(Series="Avg price"),
+        "Bucket",
+        "mean",
+        "Series",
+        {"Avg price": cfg.BRAND_COLOR},
+        title_y="EUR/MWh",
+    )
+    fig.update_layout(showlegend=False)
+    corr = pf[["Price", "Residual"]].corr().iloc[0, 1]
+    lines = [
+        f"Over the last {cfg.POWER_FUNDAMENTALS_DAYS} days, hourly price and residual load (load minus wind and solar) show a correlation of {corr:.2f}.",
+        (
+            f"Hours with residual load below 15 GW averaged {by.loc[by['Bucket'] == '< 15 GW', 'mean'].iloc[0]:,.0f} EUR/MWh"
+            if (by["Bucket"] == "< 15 GW").any()
+            else "No hours with residual load below 15 GW in the window."
+        ),
+        (
+            f"Hours with residual load above 45 GW averaged {by.loc[by['Bucket'] == '> 45 GW', 'mean'].iloc[0]:,.0f} EUR/MWh."
+            if (by["Bucket"] == "> 45 GW").any()
+            else "No hours with residual load above 45 GW in the window."
+        ),
+    ]
+    if len(pf) >= 30 and pf["Residual"].nunique() > 1:
+        slope, intercept = np.polyfit(pf["Residual"], pf["Price"], 1)
+        fitted = slope * pf["Residual"] + intercept
+        ss_res = ((pf["Price"] - fitted) ** 2).sum()
+        ss_tot = ((pf["Price"] - pf["Price"].mean()) ** 2).sum()
+        r2 = 1 - ss_res / ss_tot if ss_tot else float("nan")
+        lines.append(
+            f"<b>Observed sensitivity:</b> a 5 GW increase in residual load corresponded to about {5 * slope:+.1f} EUR/MWh in the fitted mean price (R² {r2:.2f}); "
+            "this is an in-sample linear sensitivity, not a price forecast. Lower wind/solar output would raise residual load by the same amount, all else equal."
+        )
+    return [
+        st.heading("Power: Price Statistics & Drivers", "German day-ahead, EUR/MWh"),
+        st.build_table(
+            stats, st.table_style_eurex_events, col_widths=_equal_widths(stats, 90)
+        ),
+        KeepTogether(
+            [
+                st.note("<b>Average day-ahead price by residual load bucket</b>"),
+                *_chart_or_note(fig, "PriceByResidual.png", height=300),
+            ]
+        ),
+        *st.bullets(lines),
+        st.source_note(
+            "Energy-Charts / Fraunhofer ISE. Residual load = grid load minus wind and solar; it is the demand the dispatchable fleet has to cover, "
+            "so it is the main short-term price driver."
+        ),
+    ]
+
+
+def section_spark_spread(win: Window) -> List:
+    """Clean spark spread: German baseload power vs gas and carbon cost of a CCGT."""
+    df = POWER.get_clean_spark_spread()
+    panels = [
+        {
+            "title": "Baseload power vs fuel and carbon cost (EUR/MWh)",
+            "df": df[["Power", "Gas cost", "Carbon cost"]],
+            "colors": [cfg.BRAND_COLOR, cfg.NAVY, cfg.TEAL],
+        },
+        {
+            "title": "Clean spark spread (EUR/MWh)",
+            "df": df[["Clean spark spread"]],
+            "kind": "bar",
+        },
+    ]
+    last = df["Clean spark spread"].dropna()
+    return [
+        st.heading(
+            "Clean Spark Spread",
+            f"Gas-fired generation margin, last {cfg.SPARK_HISTORY_DAYS} days",
+        ),
+        *_chart_or_note(st.multi_panel_chart(panels), "SparkSpread.png", height=620),
+        *st.bullets(
+            [
+                f"Latest daily clean spark spread {last.iloc[-1]:,.1f} EUR/MWh; 7-day average {last.tail(7).mean():,.1f}, "
+                f"30-day average {last.tail(30).mean():,.1f}."
+            ]
+        ),
+        st.source_note(
+            f"Own calculation: power - TTF / {cfg.GAS_PLANT_EFFICIENCY:.0%} - carbon x {cfg.GAS_CO2_T_PER_MWH_TH} / {cfg.GAS_PLANT_EFFICIENCY:.0%}. "
+            "TTF front-month and the carbon ETC are Yahoo Finance proxies (not EEX / ICE settlements); treat levels as indicative."
+        ),
+    ]
+
+
+def section_energy_news(win: Window) -> List:
+    """Energy headlines from dedicated feeds plus keyword matches in general news."""
+    news = NEWS.get_energy_news(win["news_since"])
+    body = [st.note("No energy news available.")] if news.empty else []
+    if not news.empty:
+        topic_counts = news["Topic"].value_counts()
+        summary = ", ".join(f"{topic}: {count}" for topic, count in topic_counts.items())
+        body += [st.note(f"<b>Headline mix by topic:</b> {summary}."), st.build_news_table(news)]
+    return [
+        st.heading(
+            "Energy Headlines",
+            "Last 24 hours"
+            if cfg.NEWS_LOOKBACK_DAYS == 1
+            else f"Last {cfg.NEWS_LOOKBACK_DAYS} days",
+        ),
+        *body,
+        st.source_note(
+            "OilPrice, Rigzone, EIA, EnergyIntel, CNBC, Utility Dive, Clean Energy Wire and keyword matches in general feeds."
+        ),
+    ]
+
+
+# ----------------------------------------------------------------------------
+# MACRO / RATES sections
+# ----------------------------------------------------------------------------
+def section_news(win: Window) -> List:
+    """General market news plus Trading Economics headlines."""
+    out = [st.heading("Market News: Global")]
+    news = NEWS.get_market_news(win["news_since"])
+    out += (
+        [st.build_news_table(news)]
+        if not news.empty
+        else [st.note("No news available.")]
+    )
+    te = NEWS.get_economics_news(win["news_since"])
+    if not te.empty:
+        out += [st.heading("Trading Economics Headlines"), st.build_news_table(te)]
+    return out
+
+
+def section_eurex_events(win: Window) -> List:
+    """Eurex last-trading-day events of the current month."""
+    events = NEWS.get_eurex_events(win["day_start_tz"], win["horizon_end_tz"])
+    out = [st.heading("Eurex Events: Last Trading Day")]
+    return out + (
+        [st.build_table(events, st.table_style_eurex_events)]
+        if not events.empty
+        else [st.note("No relevant expiries in the next days.")]
+    )
+
+
+def section_central_banks(win: Window) -> List:
+    """Central bank policy rates (BIS) with the last move."""
+    rates = _fmt_cols(
+        MACRO.get_central_bank_rates(),
+        {"Rate %": "{:.2f}", "Previous %": "{:.2f}", "Change (bp)": "{:+.0f}"},
+    )
+    return [
+        st.heading(
+            "Global Central Bank Rates", "Policy rates and the most recent change"
+        ),
+        st.build_table(
+            rates, st.table_style_eurex_events, col_widths=_equal_widths(rates, 130)
+        ),
+        st.source_note(
+            "Bank for International Settlements, central bank policy rates (daily series)."
+        ),
+    ]
+
+
+def section_gas_storage(win: Window) -> List:
+    """EU / country gas storage fill levels versus the 5-year average (GIE AGSI+, API key)."""
+    summary = GAS.get_gas_storage_summary()
+    shown = _fmt_cols(
+        summary,
+        {
+            "Fill %": "{:.1f}",
+            "1W (pp)": "{:+.1f}",
+            "Gas TWh": "{:,.0f}",
+            "vs 5y (pp)": "{:+.1f}",
+            "Net GWh/d": "{:+,.0f}",
+        },
+    )
+    eu = summary.set_index("Region").loc["EU"]
+    out: List = [
+        st.heading("EU Gas Storage", "GIE AGSI+, fill level of working gas volume"),
+        st.build_table(
+            shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 100)
+        ),
+        *st.bullets(
+            [
+                f"EU storage is {eu['Fill %']:.1f}% full, {abs(eu['vs 5y (pp)']):.1f} pp "
+                f"{'above' if eu['vs 5y (pp)'] >= 0 else 'below'} the 5-year average for this week; "
+                f"net {'injection' if eu['Net GWh/d'] >= 0 else 'withdrawal'} of {abs(eu['Net GWh/d']):,.0f} GWh/d."
+            ]
+        ),
+    ]
+    for region in cfg.GAS_STORAGE_PLOT_REGIONS:
+        out += [
+            Spacer(1, 6),
+            st.note(
+                f"<b>{region}</b>: fill level (%), current year vs {GAS.GAS_STORAGE_BAND_YEARS}-year range"
+            ),
+            *_chart_or_note(
+                st.band_chart(GAS.get_gas_storage_band(region), "% full"),
+                f"GasStorage_{region}.png",
+                height=300,
+            ),
+        ]
+    flows = GAS.get_gas_storage_flows("EU")
+    flow_now = flows["Net"].tail(7).mean()
+    flow_prev = flows["Net"].iloc[-14:-7].mean()
+    flow_30d = flows["Net"].tail(30).mean()
+    out += [
+        Spacer(1, 6),
+        st.note(
+            "<b>EU</b>: daily net injection (+) / withdrawal (-) and use of technical capacity, last 60 gas days"
+        ),
+        *_chart_or_note(
+            st.multi_panel_chart(
+                [
+                    {
+                        "title": "Net injection / withdrawal (GWh/d)",
+                        "df": flows[["Net"]],
+                        "kind": "bar",
+                    },
+                    {
+                        "title": "Utilisation of technical capacity (%)",
+                        "df": flows[["Inj utilisation %", "Wd utilisation %"]],
+                        "kind": "line",
+                    },
+                ]
+            ),
+            "GasStorageFlows.png",
+            height=460,
+        ),
+    ]
+    out += [
+        *st.bullets(
+            [
+                f"<b>Weekly balance:</b> EU storage net flow averaged {flow_now:+,.0f} GWh/d over the latest 7 days versus "
+                f"{flow_prev:+,.0f} GWh/d in the prior 7 days and {flow_30d:+,.0f} GWh/d over 30 days. Positive means injections."
+            ]
+        )
+    ]
+    try:
+        weather = WEATHER.get_daily_outlook()
+        out += [
+            st.note(
+                f"<b>Weather demand context:</b> the next 7-day German outlook contains "
+                f"{weather['Heating degree days'].sum():.0f} heating degree days; this is a directional demand indicator, not a gas-demand forecast."
+            )
+        ]
+    except Exception as exc:  # noqa: BLE001 - weather is an optional context series
+        logger.info("Gas storage weather context skipped: %s", exc)
+    scenarios = pd.DataFrame(
+        [
+            {"Scenario": "Colder weather", "Assumption": "Heating demand runs above the current outlook", "Directional read": "More gas burn; tighter prompt gas and power balance"},
+            {"Scenario": "Lower wind", "Assumption": "German wind output falls 5 GW, all else equal", "Directional read": "Residual load rises 5 GW; see empirical power sensitivity below"},
+            {"Scenario": "Tighter storage", "Assumption": "EU fill is below its 5-year norm and net withdrawals persist", "Directional read": "Less storage buffer; greater exposure to supply or weather shocks"},
+        ]
+    )
+    out += [
+        st.note("<b>Scenario checks</b> (qualitative sensitivities; no price targets)"),
+        st.build_table(
+            scenarios,
+            st.table_style_eurex_events,
+            col_widths=[90, 215, st.CONTENT_WIDTH - 305],
+            wrap_cols=["Assumption", "Directional read"],
+        ),
+    ]
+    outlook = GAS.get_gas_storage_outlook("EU")
+    shown_o = _fmt_cols(
+        outlook, {"Flow run-rate %": "{:.1f}", "Prior-year analog %": "{:.1f}"}
+    )
+    out += [
+        Spacer(1, 6),
+        st.note(
+            "<b>EU fill-level outlook</b> (mechanical extrapolation, not a forecast)"
+        ),
+        st.build_table(
+            shown_o, st.table_style_eurex_events, col_widths=_equal_widths(shown_o, 100)
+        ),
+    ]
+    return out + [
+        st.source_note(
+            "Gas Infrastructure Europe, AGSI+. 5y average = same ISO week of the prior five years. Flow run-rate: last "
+            "7-day net flow continues; analog: average fill change over the same dates of the prior three years."
+        )
+    ]
+
+
+def section_lng(win: Window) -> List:
+    """EU / country LNG send-out and tank levels (GIE ALSI, API key)."""
+    summary = GAS.get_lng_summary()
+    shown = _fmt_cols(
+        summary,
+        {
+            "Send-out GWh/d": "{:,.0f}",
+            "7d avg": "{:,.0f}",
+            "30d avg": "{:,.0f}",
+            "Utilisation %": "{:.0f}",
+            "Tank fill %": "{:.0f}",
+        },
+    )
+    eu = GAS.get_lng("EU")
+    sendout_7d = eu["Send-out GWh/d"].tail(7).mean()
+    sendout_prev7d = eu["Send-out GWh/d"].iloc[-14:-7].mean()
+    frame = pd.DataFrame(
+        {
+            "Send-out": eu["Send-out GWh/d"],
+            "30d avg": eu["Send-out GWh/d"].rolling(30).mean(),
+        }
+    )
+    first = summary.iloc[0]
+    return [
+        st.heading("LNG Send-Out", "GIE ALSI, regasification terminals"),
+        st.build_table(
+            shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 90)
+        ),
+        *_chart_or_note(
+            st.multi_panel_chart(
+                [
+                    {"title": "EU LNG send-out (GWh/d)", "df": frame, "kind": "line"},
+                    {
+                        "title": "EU tank fill (%)",
+                        "df": eu[["Fill %"]],
+                        "kind": "line",
+                        "colors": [cfg.TEAL],
+                    },
+                ]
+            ),
+            "LngEU.png",
+            height=460,
+        ),
+        *st.bullets(
+            [
+                f"{first['Region']} send-out is {first['Send-out GWh/d']:,.0f} GWh/d, "
+                f"{first['Send-out GWh/d'] / first['30d avg'] - 1:+.0%} versus the 30-day average, at "
+                f"{first['Utilisation %']:.0f}% of reference send-out capacity (DTRS).",
+                f"The latest 7-day average was {sendout_7d:,.0f} GWh/d versus {sendout_prev7d:,.0f} GWh/d in the preceding week "
+                f"({sendout_7d - sendout_prev7d:+,.0f} GWh/d). Rising send-out can ease storage withdrawals, subject to demand and pipeline supply."
+            ]
+        ),
+        st.source_note(
+            "Gas Infrastructure Europe, ALSI. Utilisation = send-out / declared total reference send-out."
+        ),
+    ]
+
+
+def section_power_outlook(win: Window) -> List:
+    """Seven-day weather-driven outlook for German wind, solar and temperature (Open-Meteo)."""
+    hourly = WEATHER.get_renewable_outlook()
+    daily = WEATHER.get_daily_outlook(hourly)
+    future = hourly[hourly["Time"] >= pd.Timestamp.now().normalize()].set_index("Time")
+    fig = st.multi_panel_chart(
+        [
+            {
+                "title": "Wind generation (GW, indicative)",
+                "df": future[["Wind GW"]],
+                "kind": "line",
+                "colors": [cfg.TEAL],
+            },
+            {
+                "title": "Solar generation (GW, indicative)",
+                "df": future[["Solar GW"]],
+                "kind": "line",
+                "colors": [cfg.THEME["solar"]],
+            },
+            {
+                "title": "Temperature (C, demand-weighted)",
+                "df": future[["Temperature C"]],
+                "kind": "line",
+                "colors": [cfg.NAVY],
+            },
+        ]
+    )
+    shown = _fmt_cols(
+        daily,
+        {
+            "Wind GWh": "{:,.0f}",
+            "Wind avg GW": "{:.1f}",
+            "Solar GWh": "{:,.0f}",
+            "Temperature C": "{:.1f}",
+            "Heating degree days": "{:.1f}",
+        },
+    )
+    hi, lo, cold = (
+        daily.loc[daily["Wind GWh"].idxmax()],
+        daily.loc[daily["Wind GWh"].idxmin()],
+        daily.loc[daily["Temperature C"].idxmin()],
+    )
+    lines = [
+        f"<b>Wind:</b> strongest {hi['Day']} ({hi['Wind avg GW']:.0f} GW average), weakest {lo['Day']} ({lo['Wind avg GW']:.0f} GW). "
+        "Windy days weigh on base-load prices, calm days lift residual load and gas burn.",
+        f"<b>Temperature:</b> average {daily['Temperature C'].mean():.1f} C, coldest {cold['Day']} ({cold['Temperature C']:.1f} C); "
+        f"{daily['Heating degree days'].sum():.0f} heating degree days over the period support gas and power demand.",
+    ]
+    try:
+        official = POWER.get_power_outlook()
+        today = official[
+            official["Time"].dt.normalize() == official["Time"].dt.normalize().min()
+        ]
+        lines.append(
+            f"<b>Energy-Charts forecast for today:</b> wind average {today['Wind'].mean():.1f} GW, solar peak {today['Solar'].max():.1f} GW "
+            "(the only day the platform publishes)."
+        )
+    except Exception as exc:  # noqa: BLE001 - optional cross-check
+        logger.info("Energy-Charts forecast not available: %s", exc)
+    return [
+        st.heading("Power: Renewables & Weather Outlook", "Next seven days, Germany"),
+        *_chart_or_note(fig, "PowerOutlook.png", height=620),
+        st.build_table(
+            shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 80)
+        ),
+        Spacer(1, 4),
+        *st.bullets(lines),
+        st.source_note(
+            "Open-Meteo forecast (100 m wind, solar radiation, temperature) at eight regions, converted with a generic turbine curve and a "
+            "PV performance ratio; capacity assumptions in config (WIND_CAPACITY_GW, SOLAR_CAPACITY_GW). Indicative, calibrated against "
+            "Energy-Charts actuals, not an official forecast."
+        ),
+    ]
+
+
+def section_entsoe_zones(win: Window) -> List:
+    """Day-ahead prices of neighbouring bidding zones and spreads to Germany (ENTSO-E, API key)."""
+    wide = ENTSOE.get_zone_price_comparison()
+    home = cfg.ENTSOE_HOME_ZONE
+    daily = wide.resample("D").mean().round(1)
+    daily.insert(0, "Day", daily.index.strftime("%a %d.%m."))
+    last = wide[wide.index.normalize() == wide.index.normalize().max()]
+    long = last.reset_index(names="Time").melt(
+        id_vars="Time", var_name="Zone", value_name="EUR/MWh"
+    )
+    long["Hour"] = long["Time"].dt.hour
+    fig = st.line_chart(
+        long, "Hour", "EUR/MWh", "Zone", end_labels=False, title_y="EUR/MWh"
+    )
+    spreads = (
+        (daily.drop(columns="Day").sub(daily[home], axis=0).drop(columns=home))
+        .iloc[-1]
+        .round(1)
+    )
+    return [
+        st.heading(
+            "Power: Cross-Border Day-Ahead",
+            f"Base price by bidding zone, EUR/MWh; latest day {last.index[0]:%d.%m.}",
+        ),
+        st.build_table(
+            daily.reset_index(drop=True),
+            st.table_style_eurex_events,
+            col_widths=_equal_widths(daily, 80),
+        ),
+        *_chart_or_note(fig, "EntsoeZones.png"),
+        *st.bullets(
+            [
+                "<b>Spread to "
+                + home
+                + " (latest day):</b> "
+                + ", ".join(f"{z} {v:+.1f}" for z, v in spreads.items())
+                + " EUR/MWh."
+            ]
+        ),
+        st.source_note("ENTSO-E Transparency Platform, day-ahead prices."),
+    ]
+
+
+def section_entsoe_forecasts(win: Window) -> List:
+    """Load, wind and solar day-ahead forecasts and the implied residual load for Germany (ENTSO-E, API key)."""
+    load = (
+        ENTSOE.get_load_forecast().set_index("Time")["Forecast MW"].resample("h").mean()
+        / 1000
+    )
+    ws = ENTSOE.get_wind_solar_forecast().set_index("Time")
+    frame = pd.DataFrame(
+        {"Load": load, "Wind": ws["Wind"] / 1000, "Solar": ws["Solar"] / 1000}
+    ).dropna()
+    frame["Residual load"] = frame["Load"] - frame["Wind"] - frame["Solar"]
+    fig = st.multi_panel_chart(
+        [
+            {
+                "title": "Load forecast (GW)",
+                "df": frame[["Load"]],
+                "kind": "line",
+                "colors": [cfg.NAVY],
+            },
+            {
+                "title": "Wind and solar forecast (GW)",
+                "df": frame[["Wind", "Solar"]],
+                "kind": "line",
+                "colors": [cfg.TEAL, cfg.THEME["solar"]],
+            },
+            {
+                "title": "Residual load (GW)",
+                "df": frame[["Residual load"]],
+                "kind": "line",
+                "colors": [cfg.BRAND_COLOR],
+            },
+        ]
+    )
+    peak = frame["Residual load"].idxmax()
+    return [
+        st.heading("Power: TSO Forecasts", "Germany, ENTSO-E day-ahead forecasts"),
+        *_chart_or_note(fig, "EntsoeForecasts.png", height=620),
+        *st.bullets(
+            [
+                f"Residual load peaks at {frame['Residual load'].max():.1f} GW on {peak:%a %d.%m. %H:%M}; "
+                f"minimum {frame['Residual load'].min():.1f} GW. Residual load = load minus wind and solar and drives the thermal price setting."
+            ]
+        ),
+        st.source_note(
+            "ENTSO-E Transparency Platform (load forecast A65, wind and solar forecast A69)."
+        ),
+    ]
+
+
+def section_eq_forecasts(win: Window) -> List:
+    """Energy Quantified forecasts (wind, solar, consumption) as panels, plus residual load if all three exist."""
+    fc = EQ.get_forecast_table().set_index("Time")
+    fc = fc[fc.index >= pd.Timestamp.now().normalize()].resample("h").mean() / 1000
+    panels = [{"title": f"{c} (GW)", "df": fc[[c]], "kind": "line"} for c in fc.columns]
+    if {"DE wind power", "DE solar power", "DE consumption"} <= set(fc.columns):
+        fc["Residual load"] = (
+            fc["DE consumption"] - fc["DE wind power"] - fc["DE solar power"]
+        )
+        panels.append(
+            {
+                "title": "Residual load (GW)",
+                "df": fc[["Residual load"]],
+                "kind": "line",
+                "colors": [cfg.BRAND_COLOR],
+            }
+        )
+    return [
+        st.heading(
+            "Power: Energy Quantified Forecasts", "Latest forecast run, Germany"
+        ),
+        *_chart_or_note(
+            st.multi_panel_chart(panels),
+            "EqForecasts.png",
+            height=180 * len(panels) + 80,
+        ),
+        st.source_note("Energy Quantified. Values in MWh/h shown as GW."),
+    ]
+
+
+def _accuracy_summary(
+    frame: pd.DataFrame, pairs: Dict[str, Tuple[str, str]], unit_div: float = 1000.0
+) -> pd.DataFrame:
+    """Daily forecast-vs-actual table in GWh: pairs maps a label to (forecast column, actual column)."""
+    daily = frame.resample("D").sum(min_count=1) / unit_div
+    rows = pd.DataFrame({"Day": daily.index.strftime("%a %d.%m.")}, index=daily.index)
+    for label, (fc, act) in pairs.items():
+        rows[f"{label} fc"] = daily[fc].round(0)
+        rows[f"{label} act"] = daily[act].round(0)
+        rows[f"{label} err %"] = (100 * (daily[fc] - daily[act]) / daily[act]).round(1)
+    return rows.dropna(how="all", subset=[c for c in rows if c != "Day"]).reset_index(
+        drop=True
+    )
+
+
+def section_entsoe_accuracy(win: Window) -> List:
+    """Day-ahead wind and solar forecast versus actual generation in Germany (ENTSO-E, API key)."""
+    err = ENTSOE.get_forecast_error()
+    err = err.dropna(subset=["Wind fc", "Wind act"])
+    table = _accuracy_summary(
+        err,
+        {"Wind": ("Wind fc", "Wind act"), "Solar": ("Solar fc", "Solar act")},
+        1000.0,
+    )
+    shown = _fmt_cols(
+        table,
+        {
+            c: "{:+.1f}" if "err" in c else "{:,.0f}"
+            for c in table.columns
+            if c != "Day"
+        },
+    )
+    gw = err / 1000
+    mae = (gw["Wind fc"] - gw["Wind act"]).abs().mean()
+    wind_abs = (gw["Wind fc"] - gw["Wind act"]).abs()
+    solar_abs = (gw["Solar fc"] - gw["Solar act"]).abs().dropna()
+    bias = (gw["Wind fc"] - gw["Wind act"]).mean()
+    worst = (gw["Wind fc"] - gw["Wind act"]).abs().idxmax()
+    return [
+        st.heading(
+            "Power: Forecast Accuracy",
+            "Germany, day-ahead forecast vs actual generation (GWh per day)",
+        ),
+        st.build_table(
+            shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 70)
+        ),
+        *_chart_or_note(
+            st.multi_panel_chart(
+                [
+                    {
+                        "title": "Wind (GW): forecast vs actual",
+                        "df": gw[["Wind fc", "Wind act"]],
+                        "kind": "line",
+                        "colors": [cfg.THEME["neutral_light"], cfg.TEAL],
+                    },
+                    {
+                        "title": "Solar (GW): forecast vs actual",
+                        "df": gw[["Solar fc", "Solar act"]],
+                        "kind": "line",
+                        "colors": [cfg.THEME["neutral_light"], cfg.THEME["solar"]],
+                    },
+                ]
+            ),
+            "EntsoeAccuracy.png",
+            height=460,
+        ),
+        *st.bullets(
+            [
+                f"Wind forecast error: mean absolute {mae:.1f} GW, bias {bias:+.1f} GW (positive = forecast too high); "
+                f"largest hourly miss {abs(gw.loc[worst, 'Wind fc'] - gw.loc[worst, 'Wind act']):.1f} GW on {worst:%a %d.%m. %H:%M}. "
+                "A persistent bias moves intraday and imbalance prices.",
+                f"Historical 90th-percentile absolute error: wind {wind_abs.quantile(.9):.1f} GW, "
+                f"solar {solar_abs.quantile(.9):.1f} GW. Treat this as an empirical uncertainty range, not a confidence interval for the next forecast."
+            ]
+        ),
+        st.source_note(
+            "ENTSO-E Transparency Platform (A69 forecast, A75 actual generation per type)."
+        ),
+    ]
+
+
+def section_entsoe_flows(win: Window) -> List:
+    """Physical cross-border flows of the home bidding zone (ENTSO-E, API key)."""
+    flows = ENTSOE.get_crossborder_flows()
+    last_day = flows[flows.index >= flows.index.max() - pd.Timedelta(hours=23)]
+    table = pd.DataFrame(
+        {
+            "Border": [
+                f"{cfg.ENTSOE_HOME_ZONE} / {c}" for c in flows.columns if c != "Net"
+            ]
+            + ["Net position"],
+            "Last 24h avg MW": [last_day[c].mean() for c in flows.columns if c != "Net"]
+            + [last_day["Net"].mean()],
+            "3-day avg MW": [flows[c].mean() for c in flows.columns if c != "Net"]
+            + [flows["Net"].mean()],
+        }
+    )
+    table["Direction"] = np.where(table["Last 24h avg MW"] >= 0, "import", "export")
+    shown = _fmt_cols(
+        table, {"Last 24h avg MW": "{:+,.0f}", "3-day avg MW": "{:+,.0f}"}
+    )
+    gw = flows / 1000
+    top = (
+        table.iloc[:-1]
+        .reindex(
+            table.iloc[:-1]["Last 24h avg MW"].abs().sort_values(ascending=False).index
+        )
+        .iloc[0]
+    )
+    return [
+        st.heading(
+            "Power: Cross-Border Flows",
+            f"{cfg.ENTSOE_HOME_ZONE}, physical flows, positive = import",
+        ),
+        st.build_table(
+            shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 130)
+        ),
+        *_chart_or_note(
+            st.multi_panel_chart(
+                [
+                    {
+                        "title": "Net import (+) / export (-) (GW)",
+                        "df": gw[["Net"]],
+                        "kind": "bar",
+                    },
+                    {
+                        "title": "Flow by border (GW)",
+                        "df": gw.drop(columns="Net"),
+                        "kind": "line",
+                    },
+                ]
+            ),
+            "EntsoeFlows.png",
+            height=500,
+        ),
+        *st.bullets(
+            [
+                f"Net position last 24h: {last_day['Net'].mean() / 1000:+.1f} GW on average "
+                f"({'importer' if last_day['Net'].mean() >= 0 else 'exporter'}); largest border flow is "
+                f"{top['Border']} at {top['Last 24h avg MW']:+,.0f} MW."
+            ]
+        ),
+        st.source_note(
+            "ENTSO-E Transparency Platform (A11 physical flows, aggregated to hours)."
+        ),
+    ]
+
+
+def section_entsoe_imbalance(win: Window) -> List:
+    """Imbalance settlement price against the day-ahead price (ENTSO-E, API key)."""
+    imb = ENTSOE.get_imbalance_prices().set_index("Time")["Imbalance"]
+    da = ENTSOE.get_day_ahead_prices(days_back=2, days_ahead=0).set_index("Time")[
+        "Price"
+    ]
+    frame = pd.DataFrame(
+        {"Day-ahead": da.resample("h").mean(), "Imbalance": imb.resample("h").mean()}
+    ).dropna()
+    gap = frame["Imbalance"] - frame["Day-ahead"]
+    return [
+        st.heading(
+            "Power: Imbalance vs Day-Ahead",
+            f"{cfg.ENTSOE_HOME_ZONE}, hourly means, EUR/MWh",
+        ),
+        *_chart_or_note(
+            st.multi_panel_chart(
+                [
+                    {
+                        "title": "Day-ahead vs imbalance price (EUR/MWh)",
+                        "df": frame,
+                        "kind": "line",
+                        "colors": [cfg.NAVY, cfg.BRAND_COLOR],
+                    },
+                    {
+                        "title": "Imbalance minus day-ahead (EUR/MWh)",
+                        "df": gap.to_frame("Gap"),
+                        "kind": "bar",
+                    },
+                ]
+            ),
+            "EntsoeImbalance.png",
+            height=480,
+        ),
+        *st.bullets(
+            [
+                f"Average imbalance premium {gap.mean():+.1f} EUR/MWh; widest gap {gap.abs().max():.0f} EUR/MWh at "
+                f"{gap.abs().idxmax():%a %d.%m. %H:%M}. Large positive gaps show a short system, negative gaps a long one."
+            ]
+        ),
+        st.source_note(
+            "ENTSO-E Transparency Platform (A85 imbalance prices, A44 day-ahead prices)."
+        ),
+    ]
+
+
+def section_entsoe_outages(win: Window) -> List:
+    """Large generation outages in the home zone for the coming days (ENTSO-E, API key)."""
+    out = ENTSOE.get_outages().head(15)
+    table = pd.DataFrame(
+        {
+            "Unit": out["Unit"].map(lambda v: truncate(v, 34)),
+            "Type": out["Type"],
+            "Unavailable MW": out["Unavailable MW"],
+            "From": out["Start"].dt.strftime("%d.%m. %H:%M"),
+            "To": out["End"].dt.strftime("%d.%m. %H:%M"),
+            "Kind": np.where(out["Planned"], "planned", "unplanned"),
+        }
+    )
+    shown = _fmt_cols(table, {"Unavailable MW": "{:,.0f}"})
+    by_type = out.groupby("Type")["Unavailable MW"].sum().sort_values(ascending=False)
+    return [
+        st.heading(
+            "Power: Generation Outages",
+            f"{cfg.ENTSOE_HOME_ZONE}, units of at least {cfg.ENTSOE_OUTAGE_MIN_MW} MW",
+        ),
+        st.build_table(
+            shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 160)
+        ),
+        *st.bullets(
+            [
+                "<b>Unavailable capacity by fuel (listed units):</b> "
+                + ", ".join(f"{t} {v:,.0f} MW" for t, v in by_type.items())
+                + f". {int((~out['Planned']).sum())} of {len(out)} listed units are unplanned."
+            ]
+        ),
+        st.source_note(
+            "ENTSO-E Transparency Platform (A80 generation unavailability, REMIT-type urgent market messages)."
+        ),
+    ]
+
+
+def section_eq_accuracy(win: Window) -> List:
+    """Day-ahead forecast versus actual for the Energy Quantified curves that exist in both groups."""
+    acc = EQ.get_forecast_accuracy().set_index("Time")
+    labels = [
+        c[:-3]
+        for c in acc.columns
+        if c.endswith(" fc") and f"{c[:-3]} act" in acc.columns
+    ]
+    panels = [
+        {
+            "title": f"{l} (GW): forecast vs actual",
+            "df": acc[[f"{l} fc", f"{l} act"]] / 1000,
+            "kind": "line",
+            "colors": [cfg.THEME["neutral_light"], cfg.NAVY],
+        }
+        for l in labels
+    ]
+    pairs = {l: (f"{l} fc", f"{l} act") for l in labels}
+    table = _accuracy_summary(acc, pairs, 1000.0)
+    shown = _fmt_cols(
+        table,
+        {
+            c: "{:+.1f}" if "err" in c else "{:,.0f}"
+            for c in table.columns
+            if c != "Day"
+        },
+    )
+    shown.columns = [
+        str(c).replace(" power", "").replace(" consumption", " load").replace("DE ", "")
+        for c in shown.columns
+    ]
+    bullets = []
+    for l in labels:
+        diff = (acc[f"{l} fc"] - acc[f"{l} act"]) / 1000
+        bullets.append(
+            f"{l}: mean absolute error {diff.abs().mean():.1f} GW, bias {diff.mean():+.1f} GW."
+        )
+    return [
+        st.heading(
+            "Power: Model Accuracy",
+            f"Energy Quantified day-ahead forecast ({cfg.EQ_FORECAST_TAG}) vs actual",
+        ),
+        st.build_table(
+            shown.tail(10),
+            st.table_style_eurex_events,
+            col_widths=_equal_widths(shown, 70),
+        ),
+        *_chart_or_note(
+            st.multi_panel_chart(panels),
+            "EqAccuracy.png",
+            height=200 * len(panels) + 80,
+        ),
+        *st.bullets(bullets),
+        st.source_note(
+            "Energy Quantified; day-ahead forecast = latest run issued before 12:00 the day before."
+        ),
+    ]
+
+
+def section_eq_futures(win: Window) -> List:
+    """Exchange futures via Energy Quantified: forward strip of the first curve plus front-month history of all curves."""
+    out: List = [
+        st.heading(
+            "Power, Gas & Carbon Futures",
+            "Settlement prices, exchange data via Energy Quantified",
+        )
+    ]
+    panels, forward = [], None
+    for label, curve in cfg.EQ_OHLC_CURVES.items():
+        try:
+            hist = EQ.get_front_month(curve).set_index("Time")["Settlement"]
+            panels.append(
+                {
+                    "title": f"{label}: front month, last 90 days",
+                    "df": hist.to_frame(label),
+                    "kind": "line",
+                }
+            )
+            if forward is None:
+                forward = (label, EQ.get_forward_curve(curve))
+        except MissingApiKey:
+            raise
+        except Exception as exc:  # noqa: BLE001 - one curve may be outside the subscription
+            logger.warning("Futures curve '%s' skipped: %s", label, exc)
+    if not panels:
+        raise RuntimeError("no futures curve available for this key")
+    if forward is not None:
+        label, curve_df = forward
+        parts = [
+            curve_df[curve_df["Period"] == p].head(n)
+            for p, n in cfg.EQ_FORWARD_STRIP.items()
+        ]
+        strip = pd.concat(parts).reset_index(drop=True)
+        base = strip["Settlement"].iloc[0]
+        strip["vs first %"] = 100 * (strip["Settlement"] / base - 1)
+        strip = strip[["Contract", "Period", "Settlement", "vs first %"]]
+        shown = _fmt_cols(strip, {"Settlement": "{:,.2f}", "vs first %": "{:+.1f}"})
+        out += [
+            st.note(f"<b>{label}</b>: latest settlements by contract"),
+            st.build_table(
+                shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 90)
+            ),
+        ]
+    out += _chart_or_note(
+        st.multi_panel_chart(panels), "EqFutures.png", height=190 * len(panels) + 80
+    )
+    return out + [
+        st.source_note(
+            "Energy Quantified (exchange settlements; availability depends on your subscription)."
+        )
+    ]
+
+
+def section_economic_calendar(win: Window) -> List:
+    """Upcoming macro releases from today through the daily horizon."""
+    cal = MACRO.get_economic_calendar(start_date=win["today"])
+    if cal.empty:
+        return [
+            st.heading("Economic Calendar: Releases", "Upcoming macro events"),
+            st.note("No high or middle-importance releases returned for the reporting window."),
+            st.source_note("TradingView economic calendar."),
+        ]
+    cols = [c for c in cfg.ECON_CALENDAR_COLUMNS if c in cal.columns]
+    pattern = r"\b(?:" + "|".join(cfg.ENERGY_EVENT_KEYWORDS) + r")\b"
+    energy_rows = [
+        i
+        for i, t in enumerate(cal["Title"])
+        if pd.Series([t]).str.contains(pattern, case=False, regex=True).iloc[0]
+    ]
+    risk_context = ""
+    try:
+        risk = MARKET.get_market_risk_table(cfg.ENERGY_FUTURES)
+        if not risk.empty:
+            top = risk.sort_values("Vol pctl").iloc[-1]
+            risk_context = (
+                f" Current energy volatility leader: {top['Instrument']} at the {top['Vol pctl']:.0f}th percentile "
+                f"of its two-year realized-volatility range."
+            )
+    except Exception as exc:  # noqa: BLE001 - event table should survive a market-data outage
+        logger.info("Calendar volatility context skipped: %s", exc)
+    event_note = (
+        f"{int((cal['Imp'] == '***').sum())} top-importance events, {len(energy_rows)} energy-relevant releases in the coming {cfg.COMING_DAYS} days."
+        if not cal.empty
+        else f"No high or middle-importance releases returned for the coming {cfg.COMING_DAYS} days."
+    )
+    return [
+        st.heading(
+            "Economic Calendar: Releases",
+            "Importance: *** top, ** middle; times Europe/Berlin; shaded = energy-relevant",
+        ),
+        st.build_table(
+            cal[cols],
+            st.table_style_econ_releases,
+            wrap_cols=["Title"],
+            highlight_rows=energy_rows,
+            col_widths=[w * inch for w in cfg.ECON_CALENDAR_COL_WIDTHS_INCH],
+        ),
+        st.note(event_note + risk_context),
+        st.source_note("TradingView economic calendar."),
+    ]
+
+
+def section_performance(win: Window) -> List:
+    """Asset class performance tables (one block per group in config)."""
+    out: List = [st.heading("Performance: Major Asset Classes")]
+    for group in cfg.PERFORMANCE_GROUPS:
+        if group is cfg.ENERGY_PERFORMANCE_GROUP:
+            continue
+        out += [
+            st.build_performance_table(
+                {t: MARKET.get_performance_table(d) for t, d in group.items()}
+            ),
+            Spacer(1, 10),
+        ]
+    return out + [st.source_note("Yahoo Finance (ETF proxies).")]
+
+
+def section_yield_curve(win: Window) -> List:
+    """Euro-area yield curve chart (ECB), now vs 1M and 6M ago."""
+    _, plot = MACRO.get_ecb_yield_curve()
+    fig = st.line_chart(
+        plot,
+        "Gov. Bond Maturity",
+        "Gov. Bond Yield",
+        "T Comp",
+        cfg.CUSTOM_COLOR_MAP,
+        markers=True,
+        end_labels=False,
+        title_y="Yield (%)",
+    )
+    return [
+        st.heading("Yield Curve: Euro Area", "ECB AAA government spot curve"),
+        *_chart_or_note(fig, "EuroYieldCurve.png"),
+        st.source_note("ECB Data Portal."),
+    ]
+
+
+def section_bund_futures(win: Window) -> List:
+    """German curve: Bund / Schatz / Bobl futures (MarketWatch) or, by default, government bond ETF proxies (Yahoo)."""
+    if cfg.BUND_FUTURES_SOURCE == "marketwatch":
+        data, labels = [], []
+        for label, key in cfg.BUND_FUTURES_PLOT.items():
+            data.append(
+                MACRO.get_market_watch_data(
+                    cfg.GER_FUTURES_DICT[key], "future", win["today"]
+                )
+            )
+            labels.append(label)
+        plot = prepare_futures_plot_data(data, labels)
+        fig = st.line_chart(
+            plot, "Date", "Futures Prices", "Futures", cfg.FUTURES_COLOR_MAP
+        )
+        return [st.heading("Fixed Income Futures: Germany")] + _chart_or_note(
+            fig, "GerFuturesPrices.png"
+        )
+    rebased = MARKET.get_rebased_prices(cfg.BUND_PROXY_TICKERS, cfg.BUND_PROXY_DAYS)
+    fig = st.line_chart(
+        rebased, "Date", "Index", "Instrument", title_y="Index (start = 100)"
+    )
+    last = rebased.sort_values("Date").groupby("Instrument")["Index"].last() - 100
+    summary = ", ".join(f"{k.split(' (')[0]} {v:+.1f}%" for k, v in last.items())
+    return [
+        st.heading(
+            "German Government Bonds: Duration Proxies",
+            f"Rebased to 100, last {cfg.BUND_PROXY_DAYS} days",
+        ),
+        *_chart_or_note(fig, "GerBondProxies.png"),
+        *st.bullets(
+            [
+                f"Total return over the period: {summary}. Longer duration reacts more strongly to yield moves, so the spread between "
+                "the lines shows curve steepening or flattening."
+            ]
+        ),
+        st.source_note(
+            "Yahoo Finance, iShares EUR government bond ETFs by maturity bucket. Eurex Bund / Schatz / Bobl futures are not "
+            "available without a licensed feed (MarketWatch blocks automated access); set BUND_FUTURES_SOURCE to switch."
+        ),
+    ]
+
+
+def section_credit(win: Window) -> List:
+    """Sovereign ratings, curve formations and corporate credit spreads."""
+    spreads = _fmt_cols(
+        MACRO.get_credit_spreads(),
+        {
+            "OAS (bp)": "{:,.0f}",
+            "1W (bp)": "{:+.0f}",
+            "1M (bp)": "{:+.0f}",
+            "1Y percentile": "{:.0f}",
+        },
+    )
+    return [
+        st.heading(
+            "Sovereign Credit Ratings", "Long-term foreign-currency ratings and outlook"
+        ),
+        st.build_table(MACRO.get_credit_ratings(), st.table_style_eurex_events),
+        st.source_note(
+            "Wikipedia rating lists (S&P, Fitch, Moody's); verify against the agencies before relying on them."
+        ),
+        st.heading(
+            "Yield Curve Formations", "Spreads between maturities, basis points"
+        ),
+        st.build_table(MACRO.get_curve_formations(), st.table_style_eurex_events),
+        st.source_note(
+            "ECB AAA euro-area spot curve; US Treasury constant maturities (FRED). Normal above +10 bp, flat within +/-10 bp, inverted below -10 bp."
+        ),
+        st.heading(
+            "Corporate Credit Spreads", "Option-adjusted spreads over government yields"
+        ),
+        st.build_table(
+            spreads, st.table_style_eurex_events, col_widths=_equal_widths(spreads, 190)
+        ),
+        st.source_note(
+            "ICE BofA indices via FRED. 1Y percentile: share of the last year's observations below the current spread."
+        ),
+    ]
+
+
+def section_eurex_stats(win: Window) -> List:
+    """Eurex deliverable bonds table and daily statistics chart."""
+    out: List = [st.heading("Eurex: Deliverable Bonds")]
+    bonds = filter_deliverable_bonds(
+        MACRO.get_eurex_deliverable_bonds(), cfg.EUREX_PRODUCTS
+    )
+    out.append(st.build_table(bonds.head(30), st.table_style_econ_releases))
+    stats = MACRO.get_eurex_daily_stats()
+    stats = stats[stats["Product group"].isin(cfg.EUREX_STATS_PRODUCT_GROUPS)]
+    fig = st.bar_chart(
+        stats, "Product group", "Total", "Category", cfg.EUREX_STATS_COLOR_MAP
+    )
+    return (
+        out
+        + [st.heading("Eurex: Daily Statistics")]
+        + _chart_or_note(fig, "EurexDailyStats.png")
+    )
+
+
+def section_bond_issuance(win: Window) -> List:
+    """Upcoming German federal securities auctions."""
+    cal = MACRO.get_german_bond_issuance()
+    cal = cal[cal["Tender"] >= win["today"]].head(cfg.GER_ISSUANCE_ROWS).copy()
+    cal["Tender"] = cal["Tender"].dt.strftime("%d-%m-%Y")
+    cal["Volume"] = (cal["Volume"] / 1e9).round(1).astype(str) + " bn"
+    cols = [
+        c
+        for c in ["Tender", "Type", "ISIN", "Maturity", "Coupon", "Volume"]
+        if c in cal.columns
+    ]
+    return [
+        st.heading("German Federal Securities: Upcoming Auctions"),
+        st.build_table(cal[cols], st.table_style_econ_releases),
+        st.source_note("Deutsche Finanzagentur."),
+    ]
+
+
+def section_euribor(win: Window) -> List:
+    """Current Euribor fixings."""
+    return [
+        st.heading("Euribor Rates"),
+        st.build_table(MACRO.get_euribor_rates(), st.table_style_eurex_events),
+    ]
+
+
+# name -> (title shown in contents, builder)
+SECTION_BUILDERS: Dict[str, Tuple[str, Callable[[Window], List]]] = {
+    "energy_dashboard": ("Energy Dashboard", section_energy_dashboard),
+    "energy_prices": ("Energy Prices & Performance", section_energy_prices),
+    "energy_spreads": ("Energy Spreads", section_energy_spreads),
+    "power_dayahead": ("Power: German Day-Ahead", section_power_dayahead),
+    "power_generation": ("Power: German Generation Mix", section_power_generation),
+    "energy_risk": ("Risk Monitor & Correlations", section_energy_risk),
+    "curve_structure": ("Forward Curves & Term Structure", section_curve_structure),
+    "us_fundamentals": ("US Fundamentals (EIA)", section_us_fundamentals),
+    "positioning": ("Positioning (CFTC)", section_positioning),
+    "power_fundamentals": ("Power: Price Drivers", section_power_fundamentals),
+    "spark_spread": ("Clean Spark Spread", section_spark_spread),
+    "energy_news": ("Energy Headlines", section_energy_news),
+    "economic_calendar": ("Economic Calendar", section_economic_calendar),
+    "performance": ("Performance: Major Asset Classes", section_performance),
+    "yield_curve": ("Yield Curve: Euro Area", section_yield_curve),
+    "bund_futures": ("Fixed Income Futures", section_bund_futures),
+    "eurex_events": ("Eurex Events", section_eurex_events),
+    "central_banks": ("Central Bank Rates", section_central_banks),
+    "gas_storage": ("EU Gas Storage", section_gas_storage),
+    "lng": ("LNG Send-Out", section_lng),
+    "power_outlook": ("Power: Weather Outlook", section_power_outlook),
+    "entsoe_zones": ("Power: Cross-Border Prices", section_entsoe_zones),
+    "entsoe_forecasts": ("Power: TSO Forecasts", section_entsoe_forecasts),
+    "entsoe_accuracy": ("Power: Forecast Accuracy", section_entsoe_accuracy),
+    "entsoe_flows": ("Power: Cross-Border Flows", section_entsoe_flows),
+    "entsoe_imbalance": ("Power: Imbalance vs Day-Ahead", section_entsoe_imbalance),
+    "entsoe_outages": ("Power: Generation Outages", section_entsoe_outages),
+    "eq_forecasts": ("Power: Energy Quantified", section_eq_forecasts),
+    "eq_accuracy": ("Power: Model Accuracy", section_eq_accuracy),
+    "eq_futures": ("Power, Gas & Carbon Futures", section_eq_futures),
+    "credit": ("Sovereign Credit", section_credit),
+    "eurex_stats": ("Eurex Statistics", section_eurex_stats),
+    "bond_issuance": ("German Bond Auctions", section_bond_issuance),
+    "euribor": ("Euribor Rates", section_euribor),
+    "news": ("Market News", section_news),
+}
+
+
+# ----------------------------------------------------------------------------
+# Report + e-mail
+# ----------------------------------------------------------------------------
+class ReportFiles(NamedTuple):
+    """Everything one run produces: files on disk plus the cid-variant needed to e-mail the HTML."""
+
+    pdf: Path  # printable report
+    html: Path  # self-contained HTML (images embedded as data URIs)
+    eml: Path  # ready-to-open e-mail draft (HTML body with inline images, PDF attached)
+    html_cid: str  # HTML body referencing inline images as cid:...
+    images: Dict[str, bytes]  # cid -> PNG bytes
+
+
+def build_report(win: Window) -> ReportFiles:
+    """Run all enabled sections and write PDF, HTML body and .eml draft to the archive folder."""
+    built: List[Tuple[str, List]] = []
+    for name in cfg.ENABLED_SECTIONS:
+        title, builder = SECTION_BUILDERS[name]
+        logger.info("Building section: %s", name)
+        try:
+            built.append((title, builder(win)))
+        except MissingApiKey as exc:
+            logger.info("Section '%s' skipped (no API key yet): %s", name, exc)
+        except Exception as exc:  # noqa: BLE001 - skip broken section, keep the newsletter
+            logger.error("Section '%s' skipped: %s: %s", name, type(exc).__name__, exc)
+    period = win["date_label"]
+    cw_label = f"{win['date_label']}  (CW {win['calendar_week']} / {win['year']})"
+    stem = f"Newsletter_{win['today']:%Y-%m-%d}"
+
+    # PDF
+    story: List = st.cover_page(
+        win["calendar_week"],
+        win["year"],
+        period,
+        win["date_label"],
+        contents=[t for t, _ in built],
+    )
+    story.append(PageBreak())
+    for _, flowables in built:
+        story += [CondPageBreak(3.3 * inch), *flowables, Spacer(1, 8)]
+    pdf_path = cfg.ARCHIVE_DIR / f"{stem}.pdf"
+    first, later = st.make_page_decorators(cw_label)
+    SimpleDocTemplate(
+        str(pdf_path),
+        pagesize=st.A4,
+        title=cfg.REPORT_TITLE,
+        author=cfg.REPORT_AUTHOR,
+        leftMargin=st.MARGIN,
+        rightMargin=st.MARGIN,
+        topMargin=0.85 * inch,
+        bottomMargin=0.8 * inch,
+    ).build(story, onFirstPage=first, onLaterPages=later)
+    logger.info("PDF written: %s", pdf_path)
+
+    # HTML e-mail body (same flowables, rendered through their HTML twins)
+    preheader = f"{cfg.REPORT_TITLE} {cw_label}: " + ", ".join(t for t, _ in built[:4])
+    html = ""
+    for max_rows in (
+        cfg.HTML_ROW_STEPS
+    ):  # shrink long tables until the e-mail HTML stays below Gmail's clipping limit
+        html = st.html_report(
+            built, cw_label, win["date_label"], preheader, max_rows
+        )
+        if (
+            len(
+                re.sub(r"@@IMG:[^@]*@@", "cid:chart00000@newsletter", html).encode(
+                    "utf-8"
+                )
+            )
+            <= cfg.HTML_MAX_KB * 1024
+        ):
+            break
+        logger.info(
+            "HTML body above %d KB with %d rows per table, trimming further",
+            cfg.HTML_MAX_KB,
+            max_rows,
+        )
+    html_data, _ = st.embed_images(html, "data")
+    html_path = cfg.ARCHIVE_DIR / f"{stem}.html"
+    html_path.write_text(html_data, encoding="utf-8")
+    html_cid, images = st.embed_images(html, "cid")
+    msg = build_email_message(
+        html_cid,
+        images,
+        email_subject(win),
+        cfg.EMAIL_SENDER,
+        cfg.EMAIL_RECIPIENTS,
+        [pdf_path] if cfg.EMAIL_ATTACH_PDF else [],
+    )
+    eml_path = cfg.ARCHIVE_DIR / f"{stem}.eml"
+    eml_path.write_bytes(msg.as_bytes())
+    logger.info(
+        "HTML written: %s (%.0f KB); draft e-mail: %s",
+        html_path,
+        html_path.stat().st_size / 1024,
+        eml_path,
+    )
+    return ReportFiles(pdf_path, html_path, eml_path, html_cid, images)
+
+
+def send_newsletter(files: ReportFiles, win: Window) -> None:
+    """Send the HTML newsletter (inline charts) with the PDF attached.
+
+    1. If your own `email_client.send_email` exists it is called (ADAPT the keyword names below to its API).
+    2. Otherwise, if config.SMTP_HOST is set, the built-in SMTP sender is used.
+    """
+    subject = email_subject(win)
+    attachments = [files.pdf] if cfg.EMAIL_ATTACH_PDF else []
+    try:
+        # from email_client import send_email  # <- your existing client
+        from email_notifier import EmailNotifier
+
+        send_email = True
+    except ImportError:
+        send_email = None
+
+    sender_email = os.environ.get("SENDER_EMAIL", "").strip()
+    sender_password = os.environ.get("SENDER_PASSWORD", "").strip()
+    recipient_email = os.environ.get("RECIPIENT_EMAIL", "").strip()
+    notifier = EmailNotifier(
+        smtp_server="smtp.gmail.com",
+        smtp_port=587,
+        sender_email=sender_email,
+        sender_password=sender_password,
+    )
+    if send_email is not None:
+        # send_email(
+        #     to=cfg.EMAIL_RECIPIENTS,
+        #     subject=subject,
+        #     body=cfg.EMAIL_BODY,
+        #     html=files.html_cid,
+        #     inline_images=files.images,
+        #     attachments=[str(p) for p in attachments],
+        # )
+        notifier.send_email(
+            recipient_email=recipient_email,
+            subject=subject,
+            body=cfg.EMAIL_BODY,
+            html=files.html_cid,
+            inline_images=files.images,
+            attachments=[str(p) for p in attachments],
+        )
+        return
+    if not cfg.SMTP_HOST:
+        raise RuntimeError(
+            "No email_client module found and config.SMTP_HOST is empty; open the .eml draft instead."
+        )
+    msg = build_email_message(
+        files.html_cid,
+        files.images,
+        subject,
+        cfg.EMAIL_SENDER,
+        cfg.EMAIL_RECIPIENTS,
+        attachments,
+    )
+    with smtplib.SMTP(cfg.SMTP_HOST, cfg.SMTP_PORT) as server:
+        server.starttls()
+        # if cfg.SMTP_USER:
+        if os.environ.get("SENDER_EMAIL", "").strip():
+            server.login(
+                os.environ["SENDER_EMAIL"],
+                os.environ.get("SENDER_PASSWORD", "").strip(),
+            )
+        server.send_message(msg)
+    logger.info("Newsletter sent to %s", ", ".join(cfg.EMAIL_RECIPIENTS))
+
+
+def main() -> None:
+    """CLI entry point: build the report and optionally send it."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--send", action="store_true", help="send the e-mail after building"
+    )
+    args = parser.parse_args()
+    load_env_file()
+    setup_logging()
+    create_sub_folders()
+    win = get_report_window()
+    files = build_report(win)
+    if args.send or cfg.SEND_EMAIL:
+        send_newsletter(files, win)
+
+
+if __name__ == "__main__":
+    main()
