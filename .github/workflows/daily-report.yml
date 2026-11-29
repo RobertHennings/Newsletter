@@ -1,0 +1,61 @@
+name: Daily Finance and Energy Newsletter Report
+
+on:
+  schedule:
+    # GitHub cron is always UTC. 06:00 UTC is 07:00 Berlin in winter (CET)
+    # and 08:00 Berlin in summer (CEST).
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+# Do not start a second run while one is still generating/sending.
+concurrency:
+  group: daily-newsletter
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  generate-and-send:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install Chrome
+        id: chrome
+        uses: browser-actions/setup-chrome@v1
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Report Generation Script
+        env:
+          TZ: Europe/Berlin
+          BROWSER_PATH: ${{ steps.chrome.outputs.chrome-path }}
+          SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
+          SENDER_PASSWORD: ${{ secrets.SENDER_PASSWORD }}
+          RECIPIENT_EMAIL: ${{ secrets.RECIPIENT_EMAIL }}
+          GIE_API_KEY: ${{ secrets.GIE_API_KEY }}
+          ENTSOE_API_KEY: ${{ secrets.ENTSOE_API_KEY }}
+          EQ_API_KEY: ${{ secrets.EQ_API_KEY }}
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+        run: python Newsletter.py
+
+      - name: Upload report artefacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: newsletter-${{ github.run_id }}
+          path: Report_Archive/
+          if-no-files-found: warn
+          retention-days: 14
