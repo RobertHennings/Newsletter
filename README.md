@@ -14,9 +14,9 @@ GitHub Actions commits generated PDF reports to `Report_Archive/` in the reposit
 
 | File | Use |
 | --- | --- |
-| `Newsletter_CWxx_YYYY.pdf` | Printable report (A4, cover page, running header/footer) |
-| `Newsletter_CWxx_YYYY.html` | Self-contained HTML (charts embedded as data URIs). Open in a browser, paste into Outlook / Apple Mail / Thunderbird. |
-| `Newsletter_CWxx_YYYY.eml` | Ready-to-open e-mail draft: HTML body with inline charts (cid), PDF attached. Double-click, check, send. |
+| `Newsletter_YYYY-MM-DD.pdf` | Printable report (A4, cover page, running header/footer) |
+| `Newsletter_YYYY-MM-DD.html` | Self-contained HTML (charts embedded as data URIs). Open in a browser, paste into Outlook / Apple Mail / Thunderbird. |
+| `Newsletter_YYYY-MM-DD.eml` | Ready-to-open e-mail draft: HTML body with inline charts (cid), PDF attached. Double-click, check, send. |
 
 See [docs/EMAIL.md](docs/EMAIL.md) for the e-mail details (which variant to use for which client, connecting your own client).
 

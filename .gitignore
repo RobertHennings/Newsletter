@@ -7,3 +7,4 @@ Report_Archive/*
 Graphs_Logos/
 *.log
 .env
+.DS_Store
