@@ -88,7 +88,14 @@ and statistics, German bond auctions, Euribor, general market news.
 Also included: central bank rates (BIS), sovereign ratings, curve formations, corporate credit spreads, German government
 bond duration proxies (instead of the blocked Bund futures feed) and a seven-day weather-based wind, solar and temperature outlook.
 
-Sections that need an API key (EU gas storage and fill outlook, LNG send-out, ENTSO-E cross-border prices, TSO forecasts, forecast accuracy, cross-border flows, imbalance and outages, Energy Quantified forecasts, model accuracy and futures) are already built in. They are skipped with an info message until the key is present, see [docs/API_KEYS.md](docs/API_KEYS.md).
+**Factor Olympics** compares small-cap, large-cap, momentum, value, quality, low-volatility and profitability ETF
+proxies with SPY, ranking YTD return and charting adjusted-price history. These are long-only ETF proxies, not academic
+long-short factor portfolios. Power analysis includes Rebase Grid price and grid-balance actuals, Energy Quantified
+EPEX spot profiles, EEX German Base/Peak settlements, and a **Power Trading Benchmarks** chapter with a graph above a
+comparison table. Benchmark returns are front-month price proxies, without a separately simulated roll schedule,
+transaction costs or collateral interest.
+
+Sections that need an API key (EU gas storage and fill outlook, LNG send-out, ENTSO-E cross-border prices, TSO forecasts, forecast accuracy, cross-border flows, imbalance and outages, Energy Quantified forecasts, model accuracy and futures) are already built in. Rebase Grid retries open access without a key if the configured key is rejected. See [docs/API_KEYS.md](docs/API_KEYS.md).
 Known remaining limits are listed in [docs/MAINTENANCE.md](docs/MAINTENANCE.md).
 
 ## Guides
@@ -106,7 +113,7 @@ Known remaining limits are listed in [docs/MAINTENANCE.md](docs/MAINTENANCE.md).
 
 Keyless: Yahoo Finance (prices, futures, bond ETFs), Energy-Charts / Fraunhofer ISE (German power), Open-Meteo (weather), EIA (US inventories), CFTC
 (positioning), ECB (yield curve), BIS (policy rates), FRED (credit spreads, US Treasuries), Wikipedia (ratings), TradingView (economic calendar), Deutsche Finanzagentur (auctions), Eurex,
-Euribor-rates.eu, the FinNews library and the RSS feeds listed in `config.py`. With keys: GIE AGSI+, ENTSO-E, Energy Quantified. Respect each provider's terms of use. Yahoo, TTF and
+Euribor-rates.eu, the FinNews library and the RSS feeds listed in `config.py`. With keys: GIE AGSI+, ENTSO-E, Energy Quantified and Rebase Grid (which may also permit open access). Respect each provider's terms of use. Yahoo, TTF and
 carbon series are indicative proxies, not exchange settlements; verify levels before trading on them.
 
 ## Conventions

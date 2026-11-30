@@ -46,7 +46,18 @@ class MissingApiKey(RuntimeError):
 
 
 def load_env_file(path: str = ".env") -> int:
-    """Read KEY=VALUE lines from a .env file into os.environ (variables already set win); returns the number loaded."""
+    """Load non-empty key/value assignments from a local environment file.
+
+        Blank lines and comments are ignored. Values may be wrapped in single or double
+        quotes; existing process environment variables take precedence over file values.
+
+        Args:
+            path (str, optional): File to read. Defaults to ".env".
+
+        Returns:
+            int: Number of new environment variables added. Returns zero if the file
+            cannot be read.
+    """
     count = 0
     try:
         lines = open(path, encoding="utf-8").read().splitlines()
@@ -65,14 +76,35 @@ def load_env_file(path: str = ".env") -> int:
 
 
 def safe_call(default: Any = None) -> Callable:
-    """Decorator: log the exception and return `default` (value or factory) instead of raising."""
+    """Decorator: log the exception and return `default` (value or factory) instead of raising.
+
+        Args:
+            default (Any, optional): Value used to control or describe default for this operation. Defaults to None.
+
+        Returns:
+            Callable: Callable: Result described above.
+    """
 
     def decorator(func: Callable) -> Callable:
-        """Wrap `func` with error handling."""
+        """Wrap `func` with error handling.
+
+            Args:
+                func (Callable): Value used to control or describe func for this operation.
+
+            Returns:
+                Callable: Callable: Result described above.
+        """
 
         @wraps(func)
         def wrapper(*args: Any, **kwargs: Any) -> Any:
-            """Call the wrapped function; on error log and return the default."""
+            """Call the wrapped function; on error log and return the default.
+
+                Args:
+                    None: No caller-supplied arguments.
+
+                Returns:
+                    Any: Any: Result described above.
+            """
             try:
                 return func(*args, **kwargs)
             except Exception as exc:  # noqa: BLE001 - one broken source must not kill the report
@@ -85,11 +117,25 @@ def safe_call(default: Any = None) -> Callable:
 
 
 def cached(func: Callable) -> Callable:
-    """Method decorator: memoise per loader instance (identical arguments are downloaded once)."""
+    """Method decorator: memoise per loader instance (identical arguments are downloaded once).
+
+        Args:
+            func (Callable): Value used to control or describe func for this operation.
+
+        Returns:
+            Callable: Callable: Result described above.
+    """
 
     @wraps(func)
     def wrapper(self: "BaseLoader", *args: Any, **kwargs: Any) -> Any:
-        """Return the cached result for identical arguments, else compute and store it."""
+        """Return the cached result for identical arguments, else compute and store it.
+
+            Args:
+                None: No caller-supplied arguments.
+
+            Returns:
+                Any: Any: Result described above.
+        """
         key = (func.__name__, repr(args), repr(sorted(kwargs.items())))
         if key not in self._cache:
             self._cache[key] = func(self, *args, **kwargs)
@@ -100,20 +146,42 @@ def cached(func: Callable) -> Callable:
 
 
 def pct_change(current: float, reference: float) -> float:
-    """Percentage change from reference to current (NaN-safe)."""
+    """Percentage change from reference to current (NaN-safe).
+
+        Args:
+            current (float): Value used to control or describe current for this operation.
+            reference (float): Value used to control or describe reference for this operation.
+
+        Returns:
+            float: float: Result described above.
+    """
     if reference in (0, None) or pd.isna(reference) or pd.isna(current):
         return float("nan")
     return (current / reference - 1.0) * 100.0
 
 
 def to_number(series: pd.Series) -> pd.Series:
-    """Convert strings like '1,234.5', '2.35%', '+12 bp' to floats (NaN if impossible)."""
+    """Convert strings like '1,234.5', '2.35%', '+12 bp' to floats (NaN if impossible).
+
+        Args:
+            series (pd.Series): Value used to control or describe series for this operation.
+
+        Returns:
+            pd.Series: Series containing the values described above.
+    """
     cleaned = series.astype(str).str.replace(r"[,%+]|bp|\s", "", regex=True).str.replace("\u2212", "-", regex=False)
     return pd.to_numeric(cleaned, errors="coerce")
 
 
 def flatten_columns(df: pd.DataFrame) -> pd.DataFrame:
-    """Flatten MultiIndex columns ('a','b') -> 'a b'; drop 'Unnamed' fragments."""
+    """Flatten MultiIndex columns ('a','b') -> 'a b'; drop 'Unnamed' fragments.
+
+        Args:
+            df (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
+
+        Returns:
+            pd.DataFrame: DataFrame containing the values and columns described above.
+    """
     df = df.copy()
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = [" ".join(str(p) for p in col if not str(p).startswith("Unnamed")).strip() for col in df.columns]
@@ -121,19 +189,42 @@ def flatten_columns(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def drop_unnamed(df: pd.DataFrame) -> pd.DataFrame:
-    """Drop empty 'Unnamed: n' helper columns that read_html creates."""
+    """Drop empty 'Unnamed: n' helper columns that read_html creates.
+
+        Args:
+            df (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
+
+        Returns:
+            pd.DataFrame: DataFrame containing the values and columns described above.
+    """
     return df.loc[:, [c for c in df.columns if not str(c).startswith("Unnamed")]]
 
 
 def cap_per_group(df: pd.DataFrame, group_col: str, n: int) -> pd.DataFrame:
-    """Keep at most n rows per group, preserving order."""
+    """Keep at most n rows per group, preserving order.
+
+        Args:
+            df (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
+            group_col (str): Value used to control or describe group col for this operation.
+            n (int): Value used to control or describe n for this operation.
+
+        Returns:
+            pd.DataFrame: DataFrame containing the values and columns described above.
+    """
     return df.groupby(group_col, sort=False, group_keys=False).head(n)
 
 
 def seasonal_band(series: pd.Series, years: int = 5) -> pd.DataFrame:
     """Compare the current year with the previous `years` years, by ISO week.
 
-    Returns columns: Week, Avg, Min, Max, Current (Avg/Min/Max over the prior years).
+        Returns columns: Week, Avg, Min, Max, Current (Avg/Min/Max over the prior years).
+
+        Args:
+            series (pd.Series): Value used to control or describe series for this operation.
+            years (int, optional): Value used to control or describe years for this operation. Defaults to 5.
+
+        Returns:
+            pd.DataFrame: DataFrame containing the values and columns described above.
     """
     s = series.dropna()
     iso = s.index.isocalendar()
@@ -164,7 +255,14 @@ class BaseLoader:
     API_KEY_ENV: str = ""
 
     def __init__(self, **settings: Any) -> None:
-        """Apply setting overrides; unknown names raise so typos are caught early."""
+        """Apply setting overrides; unknown names raise so typos are caught early.
+
+            Args:
+                None: No caller-supplied arguments.
+
+            Returns:
+                None: None. Performs the documented operation without returning a value.
+        """
         self._cache: Dict[Any, Any] = {}
         for name, value in settings.items():
             if not name.isupper() or not hasattr(type(self), name):
@@ -173,12 +271,26 @@ class BaseLoader:
 
     @classmethod
     def from_config(cls, config: Any, **kwargs: Any) -> "BaseLoader":
-        """Build a loader taking every matching UPPER_CASE attribute from a config module/object."""
+        """Build a loader taking every matching UPPER_CASE attribute from a config module/object.
+
+            Args:
+                config (Any): Value used to control or describe config for this operation.
+
+            Returns:
+                'BaseLoader': 'BaseLoader': Result described above.
+        """
         settings = {n: getattr(config, n) for n in dir(cls) if n.isupper() and hasattr(config, n)}
         return cls(**kwargs, **settings)
 
     def _api_key(self) -> str:
-        """Return the API key (explicit setting, else environment variable); raises MissingApiKey if neither is set."""
+        """Return the API key (explicit setting, else environment variable); raises MissingApiKey if neither is set.
+
+            Args:
+                None: No caller-supplied arguments.
+
+            Returns:
+                str: Text result described above.
+        """
         key = self.API_KEY or (os.environ.get(self.API_KEY_ENV, "") if self.API_KEY_ENV else "")
         if not key:
             raise MissingApiKey(
@@ -187,11 +299,25 @@ class BaseLoader:
         return key
 
     def clear_cache(self) -> None:
-        """Forget all memoised downloads of this loader."""
+        """Forget all memoised downloads of this loader.
+
+            Args:
+                None: No caller-supplied arguments.
+
+            Returns:
+                None: None. Performs the documented operation without returning a value.
+        """
         self._cache.clear()
 
     def http_get(self, url: str, **kwargs: Any) -> requests.Response:
-        """GET with the configured headers and timeout; raises on HTTP errors unless check=False."""
+        """GET with the configured headers and timeout; raises on HTTP errors unless check=False.
+
+            Args:
+                url (str): HTTP or feed URL to request.
+
+            Returns:
+                requests.Response: requests.Response: Result described above.
+        """
         kwargs.setdefault("headers", self.HTTP_HEADERS)
         kwargs.setdefault("timeout", self.HTTP_TIMEOUT)
         check = kwargs.pop("check", True)  # check=False: the caller inspects status codes itself
@@ -208,14 +334,28 @@ class BaseLoader:
         return resp
 
     def read_html_url(self, url: str) -> List[pd.DataFrame]:
-        """pandas.read_html via requests (sends a User-Agent); raises if the page has no <table>."""
+        """pandas.read_html via requests (sends a User-Agent); raises if the page has no <table>.
+
+            Args:
+                url (str): HTTP or feed URL to request.
+
+            Returns:
+                List[pd.DataFrame]: DataFrame containing the values and columns described above.
+        """
         html = self.http_get(url).text
         if "<table" not in html:
             raise RuntimeError(f"No <table> in {url} (page is probably rendered with JavaScript)")
         return pd.read_html(StringIO(html))
 
     def read_csv_url(self, url: str, **kwargs: Any) -> pd.DataFrame:
-        """pandas.read_csv via requests."""
+        """pandas.read_csv via requests.
+
+            Args:
+                url (str): HTTP or feed URL to request.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         return pd.read_csv(StringIO(self.http_get(url).text), **kwargs)
 
 
@@ -237,6 +377,12 @@ class MarketDataLoader(BaseLoader):
         "EUR/USD": "EURUSD=X",
     }
     ENERGY_REBASE_DAYS = 90
+    FACTOR_HISTORY_DAYS = 1900
+    FACTOR_TICKERS = {
+        "Small cap": "IWM", "Large cap": "IVV", "Momentum": "MTUM", "Value": "VLUE",
+        "Quality": "QUAL", "Low volatility": "USMV", "Profitability": "SPHQ",
+        "Broad market (benchmark)": "SPY",
+    }
     EURUSD_TICKER = "EURUSD=X"
     FUT_MONTH_DICT = {
         "January": "F",
@@ -257,7 +403,15 @@ class MarketDataLoader(BaseLoader):
     VOL_WINDOW = 20
 
     def _download_close(self, tickers: List[str], start: pd.Timestamp) -> pd.DataFrame:
-        """Daily (adjusted) closes, one column per ticker, regardless of yfinance version."""
+        """Daily (adjusted) closes, one column per ticker, regardless of yfinance version.
+
+            Args:
+                tickers (List[str]): Value used to control or describe tickers for this operation.
+                start (pd.Timestamp): Inclusive beginning of the requested date or time range.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         data = yf.download(tickers, start=start, auto_adjust=True, progress=False, group_by="column", threads=True)
         close = data["Close"] if "Close" in data else data
         if isinstance(close, pd.Series):
@@ -269,8 +423,14 @@ class MarketDataLoader(BaseLoader):
     def get_performance_table(self, ticker_dict: Dict[str, str]) -> pd.DataFrame:
         """Price plus 1-day / 7-day / 30-day / year-to-date percentage change per instrument.
 
-        Index = display name, columns = PERFORMANCE_COLUMNS. 7/30-day use calendar days,
-        YtD is measured against the last close of the previous year.
+            Index = display name, columns = PERFORMANCE_COLUMNS. 7/30-day use calendar days,
+            YtD is measured against the last close of the previous year.
+
+            Args:
+                ticker_dict (Dict[str, str]): Mapping from display names to Yahoo Finance ticker symbols.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         today = pd.Timestamp.now().normalize()
         tickers = list(ticker_dict.values())
@@ -284,7 +444,14 @@ class MarketDataLoader(BaseLoader):
             last = series.iloc[-1]
 
             def ref(days: int) -> float:
-                """Last close at least `days` calendar days before the latest close."""
+                """Last close at least `days` calendar days before the latest close.
+
+                    Args:
+                        days (int): Number of trailing calendar days to include in the requested history.
+
+                    Returns:
+                        float: float: Result described above.
+                """
                 past = series[series.index <= series.index[-1] - pd.Timedelta(days=days)]
                 return past.iloc[-1] if not past.empty else np.nan
 
@@ -301,7 +468,16 @@ class MarketDataLoader(BaseLoader):
         return result.copy()
 
     def get_futures_tickers(self, root: str, years: int, months: Optional[Dict[str, str]] = None) -> List[str]:
-        """Yahoo tickers (e.g. CLF27.NYM) for all contracts from next month on, for `years` years."""
+        """Yahoo tickers (e.g. CLF27.NYM) for all contracts from next month on, for `years` years.
+
+            Args:
+                root (str): Value used to control or describe root for this operation.
+                years (int): Value used to control or describe years for this operation.
+                months (Optional[Dict[str, str]], optional): Value used to control or describe months for this operation. Defaults to None.
+
+            Returns:
+                List[str]: List of output flowables or records described above.
+        """
         if months is None:
             months = self.FUT_MONTH_DICT
         now = pd.Timestamp.now()
@@ -318,7 +494,17 @@ class MarketDataLoader(BaseLoader):
     def get_commodity_futures_curve(
         self, root: str, label: str, years: Optional[int] = None, months: Optional[Dict[str, str]] = None
     ) -> pd.DataFrame:
-        """Latest and prior-week closes per futures contract with expiry month."""
+        """Latest and prior-week closes per futures contract with expiry month.
+
+            Args:
+                root (str): Value used to control or describe root for this operation.
+                label (str): Display label assigned to the returned series or section.
+                years (Optional[int], optional): Value used to control or describe years for this operation. Defaults to None.
+                months (Optional[Dict[str, str]], optional): Value used to control or describe months for this operation. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         if years is None:
             years = self.COMMODITY_CURVE_YEARS
         if months is None:
@@ -348,24 +534,93 @@ class MarketDataLoader(BaseLoader):
         return pd.DataFrame(rows).sort_values("Expiry").reset_index(drop=True)
 
     def get_price_history(self, ticker_dict: Dict[str, str], days: int) -> pd.DataFrame:
-        """Daily closes for the last `days` calendar days; columns = display names, forward-filled."""
+        """Daily closes for the last `days` calendar days; columns = display names, forward-filled.
+
+            Args:
+                ticker_dict (Dict[str, str]): Mapping from display names to Yahoo Finance ticker symbols.
+                days (int): Number of trailing calendar days to include in the requested history.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         start = pd.Timestamp.now().normalize() - pd.Timedelta(days=days)
         close = self._download_close(list(ticker_dict.values()), start=start)
         close = close.rename(columns={t: n for n, t in ticker_dict.items()})
         return close.ffill().dropna(how="all")
 
     def get_rebased_prices(self, ticker_dict: Dict[str, str], days: Optional[int] = None) -> pd.DataFrame:
-        """Long frame (Date, Instrument, Index) with every series rebased to 100 at the window start."""
+        """Long frame (Date, Instrument, Index) with every series rebased to 100 at the window start.
+
+            Args:
+                ticker_dict (Dict[str, str]): Mapping from display names to Yahoo Finance ticker symbols.
+                days (Optional[int], optional): Number of trailing calendar days to include in the requested history. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         if days is None:
             days = self.ENERGY_REBASE_DAYS
         hist = self.get_price_history(ticker_dict, days).dropna(axis=1, how="all")
         rebased = hist / hist.bfill().iloc[0] * 100
         return rebased.reset_index(names="Date").melt("Date", var_name="Instrument", value_name="Index").dropna()
 
+    def get_factor_olympics(self, days: Optional[int] = None) -> Tuple[pd.DataFrame, pd.DataFrame]:
+        """Return five-year adjusted-price indices and return/risk rankings for configured factor ETF proxies.
+
+            Args:
+                days (Optional[int]): Calendar days of adjusted-price history to request. Defaults to FACTOR_HISTORY_DAYS.
+
+            Returns:
+                Tuple[pd.DataFrame, pd.DataFrame]: Long history (Date, Factor, Index) and a summary ranked by YTD return.
+        """
+        days = self.FACTOR_HISTORY_DAYS if days is None else days
+        tickers = self.FACTOR_TICKERS
+        prices = self.get_price_history(tickers, days).dropna(axis=1, how="all")
+        if prices.empty:
+            return pd.DataFrame(columns=["Date", "Factor", "Index"]), pd.DataFrame()
+        history = (prices / prices.bfill().iloc[0] * 100).reset_index(names="Date")
+        long_history = history.melt("Date", var_name="Factor", value_name="Index").dropna()
+        today = prices.index[-1]
+        year_start = pd.Timestamp(today.year, 1, 1)
+        rows = []
+        for factor, series in prices.items():
+            s = series.dropna()
+            if len(s) < 2:
+                continue
+            returns = s.pct_change().dropna()
+            prior_year = s[s.index < year_start]
+            start_ytd = prior_year.iloc[-1] if not prior_year.empty else s.iloc[0]
+            start_1m = s[s.index <= today - pd.DateOffset(months=1)]
+            start_3y = s[s.index <= today - pd.DateOffset(years=3)]
+            start_5y = s[s.index <= today - pd.DateOffset(years=5)]
+            normalized = s / s.iloc[0]
+            row = {
+                "Factor": factor,
+                "1M": s.iloc[-1] / start_1m.iloc[-1] - 1 if not start_1m.empty else np.nan,
+                "3M": s.iloc[-1] / s[s.index <= today - pd.DateOffset(months=3)].iloc[-1] - 1
+                if not s[s.index <= today - pd.DateOffset(months=3)].empty else np.nan,
+                "YTD": s.iloc[-1] / start_ytd - 1,
+                "1Y": s.iloc[-1] / s[s.index <= today - pd.DateOffset(years=1)].iloc[-1] - 1
+                if not s[s.index <= today - pd.DateOffset(years=1)].empty else np.nan,
+                "3Y ann.": (s.iloc[-1] / start_3y.iloc[-1]) ** (1 / 3) - 1 if not start_3y.empty else np.nan,
+                "5Y ann.": (s.iloc[-1] / start_5y.iloc[-1]) ** (1 / 5) - 1 if not start_5y.empty else np.nan,
+                "Max DD": (normalized / normalized.cummax() - 1).min(),
+                "Volatility": returns.tail(252).std() * np.sqrt(252),
+            }
+            rows.append(row)
+        summary = pd.DataFrame(rows).sort_values("YTD", ascending=False).reset_index(drop=True)
+        return long_history, summary
+
     def get_energy_spreads(self, days: Optional[int] = None) -> pd.DataFrame:
         """Daily spread series: 3-2-1 crack (USD/bbl), Brent-WTI (USD/bbl), TTF-Henry Hub (USD/MMBtu).
 
-        3-2-1 crack = (2 x RBOB + 1 x heating oil) x 42 gal/bbl - 3 x WTI, divided by 3.
+            3-2-1 crack = (2 x RBOB + 1 x heating oil) x 42 gal/bbl - 3 x WTI, divided by 3.
+
+            Args:
+                days (Optional[int], optional): Number of trailing calendar days to include in the requested history. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         if days is None:
             days = self.SPREAD_HISTORY_DAYS
@@ -387,7 +642,14 @@ class MarketDataLoader(BaseLoader):
 
     @cached
     def get_market_risk_table(self, ticker_dict: Dict[str, str]) -> pd.DataFrame:
-        """Per instrument: price, 20d realised vol (annualised), its 2y percentile, 52w range position, 50d MA gap."""
+        """Per instrument: price, 20d realised vol (annualised), its 2y percentile, 52w range position, 50d MA gap.
+
+            Args:
+                ticker_dict (Dict[str, str]): Mapping from display names to Yahoo Finance ticker symbols.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         close = self._download_close(
             list(ticker_dict.values()),
             start=pd.Timestamp.now().normalize() - pd.Timedelta(days=self.ANALYTICS_HISTORY_DAYS),
@@ -416,14 +678,28 @@ class MarketDataLoader(BaseLoader):
 
     @cached
     def get_correlation_matrix(self, days: Optional[int] = None) -> pd.DataFrame:
-        """Correlation of daily returns of the configured energy instruments."""
+        """Correlation of daily returns of the configured energy instruments.
+
+            Args:
+                days (Optional[int], optional): Number of trailing calendar days to include in the requested history. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         if days is None:
             days = self.CORRELATION_DAYS
         px_hist = self.get_price_history(self.CORRELATION_TICKERS, days + 30).ffill()
         return px_hist.pct_change().dropna().tail(days).corr()
 
     def get_curve_structure(self, curves: Dict[str, pd.DataFrame]) -> pd.DataFrame:
-        """Term-structure summary: front price, spread to M3/M6/M12 and annualised 12M roll, shape label."""
+        """Term-structure summary: front price, spread to M3/M6/M12 and annualised 12M roll, shape label.
+
+            Args:
+                curves (Dict[str, pd.DataFrame]): Mapping from display labels to vendor curve names or search phrases.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         rows = []
         for label, c in curves.items():
             c = c.dropna(subset=["Close"]).sort_values("Expiry").reset_index(drop=True)
@@ -532,7 +808,14 @@ class MacroDataLoader(BaseLoader):
     ) -> pd.DataFrame:
         """Policy rates of the major central banks from the BIS data portal (free, no key).
 
-        Columns: Central bank, Rate %, Previous %, Change (bp), Last change, Latest observation.
+            Columns: Central bank, Rate %, Previous %, Change (bp), Last change, Latest observation.
+
+            Args:
+                areas (Optional[Dict[str, str]], optional): Market areas to include in the request. Defaults to None.
+                days (Optional[int], optional): Number of trailing calendar days to include in the requested history. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         if areas is None:
             areas = self.CENTRAL_BANK_AREAS
@@ -568,7 +851,15 @@ class MacroDataLoader(BaseLoader):
 
     @cached
     def get_credit_ratings(self, countries: Optional[List[str]] = None, url: Optional[str] = None) -> pd.DataFrame:
-        """Sovereign long-term ratings (S&P, Fitch, Moody's) with outlooks, parsed from Wikipedia's rating lists."""
+        """Sovereign long-term ratings (S&P, Fitch, Moody's) with outlooks, parsed from Wikipedia's rating lists.
+
+            Args:
+                countries (Optional[List[str]], optional): Value used to control or describe countries for this operation. Defaults to None.
+                url (Optional[str], optional): HTTP or feed URL to request. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         from bs4 import BeautifulSoup
 
         if countries is None:
@@ -605,7 +896,14 @@ class MacroDataLoader(BaseLoader):
     def get_fred_series(self, series_id: str, start: Optional[str] = None) -> pd.Series:
         """One FRED series as a float Series indexed by date (no key needed; uses FRED_API_KEY if it is set).
 
-        The CSV endpoint of FRED blocks browser-like User-Agents, so plain python-requests headers are used.
+            The CSV endpoint of FRED blocks browser-like User-Agents, so plain python-requests headers are used.
+
+            Args:
+                series_id (str): Value used to control or describe series id for this operation.
+                start (Optional[str], optional): Inclusive beginning of the requested date or time range. Defaults to None.
+
+            Returns:
+                pd.Series: Series containing the values described above.
         """
         key = os.environ.get(self.FRED_API_KEY_ENV, "")
         if key:
@@ -628,7 +926,14 @@ class MacroDataLoader(BaseLoader):
 
     @cached
     def get_credit_spreads(self, series: Optional[Dict[str, str]] = None) -> pd.DataFrame:
-        """Corporate credit spreads (option-adjusted, in bp) with 1W / 1M change and the 1-year percentile."""
+        """Corporate credit spreads (option-adjusted, in bp) with 1W / 1M change and the 1-year percentile.
+
+            Args:
+                series (Optional[Dict[str, str]], optional): Value used to control or describe series for this operation. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         if series is None:
             series = self.FRED_CREDIT_SERIES
         start = (pd.Timestamp.now() - pd.Timedelta(days=400)).strftime("%Y-%m-%d")
@@ -638,7 +943,14 @@ class MacroDataLoader(BaseLoader):
             last = s.iloc[-1]
 
             def ago(days: int) -> float:
-                """Value `days` before the latest observation."""
+                """Value `days` before the latest observation.
+
+                    Args:
+                        days (int): Number of trailing calendar days to include in the requested history.
+
+                    Returns:
+                        float: float: Result described above.
+                """
                 return float(s[s.index <= s.index[-1] - pd.Timedelta(days=days)].iloc[-1])
 
             year = s[s.index > s.index[-1] - pd.Timedelta(days=365)]
@@ -655,14 +967,28 @@ class MacroDataLoader(BaseLoader):
         return pd.DataFrame(rows)
 
     def _curve_label(self, basis_points: float) -> str:
-        """Name the curve shape from a spread in bp (Normal / Flat / Inverted)."""
+        """Name the curve shape from a spread in bp (Normal / Flat / Inverted).
+
+            Args:
+                basis_points (float): Value used to control or describe basis points for this operation.
+
+            Returns:
+                str: Text result described above.
+        """
         if basis_points < -self.CURVE_FLAT_BP:
             return "Inverted"
         return "Flat" if basis_points <= self.CURVE_FLAT_BP else "Normal"
 
     @cached
     def get_curve_formations(self) -> pd.DataFrame:
-        """Curve spreads (2s10s, 5s30s, 3m10y) in bp for the Euro AAA curve (ECB) and US Treasuries (FRED)."""
+        """Curve spreads (2s10s, 5s30s, 3m10y) in bp for the Euro AAA curve (ECB) and US Treasuries (FRED).
+
+            Args:
+                None: No caller-supplied arguments.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         curves: Dict[str, Dict[str, float]] = {"Euro area (AAA)": self.get_ecb_yield_curve()[0]["Last"].to_dict()}
         start = (pd.Timestamp.now() - pd.Timedelta(days=15)).strftime("%Y-%m-%d")
         curves["United States"] = {
@@ -691,7 +1017,18 @@ class MacroDataLoader(BaseLoader):
         include_importance: Optional[List[str]] = None,
         url: Optional[str] = None,
     ) -> pd.DataFrame:
-        """Upcoming macro releases from the TradingView calendar, filtered by importance."""
+        """Upcoming macro releases from the TradingView calendar, filtered by importance.
+
+            Args:
+                start_date (pd.Timestamp): Value used to control or describe start date for this operation.
+                countries (Optional[List[str]], optional): Value used to control or describe countries for this operation. Defaults to None.
+                coming_days (Optional[int], optional): Value used to control or describe coming days for this operation. Defaults to None.
+                include_importance (Optional[List[str]], optional): Value used to control or describe include importance for this operation. Defaults to None.
+                url (Optional[str], optional): HTTP or feed URL to request. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         if countries is None:
             countries = self.COUNTRIES
         if coming_days is None:
@@ -724,7 +1061,14 @@ class MacroDataLoader(BaseLoader):
         return cal.reset_index(drop=True)
 
     def get_euribor_rates(self, url: Optional[str] = None) -> pd.DataFrame:
-        """Current Euribor fixings."""
+        """Current Euribor fixings.
+
+            Args:
+                url (Optional[str], optional): HTTP or feed URL to request. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         if url is None:
             url = self.EURIBOR_URL
         return self.read_html_url(url)[0].rename(columns={"Unnamed: 0": ""})
@@ -732,7 +1076,13 @@ class MacroDataLoader(BaseLoader):
     def get_german_bond_issuance(self, url: Optional[str] = None) -> pd.DataFrame:
         """Upcoming German federal securities auctions (Deutsche Finanzagentur).
 
-        Columns: Tender (datetime), Type, ISIN, Volume (EUR), Coupon (%), Maturity.
+            Columns: Tender (datetime), Type, ISIN, Volume (EUR), Coupon (%), Maturity.
+
+            Args:
+                url (Optional[str], optional): HTTP or feed URL to request. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         if url is None:
             url = self.GER_ISSUANCE_URL
@@ -750,7 +1100,14 @@ class MacroDataLoader(BaseLoader):
     ) -> Tuple[pd.DataFrame, pd.DataFrame]:
         """Euro-area AAA government spot curve from the ECB (free, no key).
 
-        Returns (wide table: maturity x [Last, 1M Ago, 6M Ago], long plotting frame).
+            Returns (wide table: maturity x [Last, 1M Ago, 6M Ago], long plotting frame).
+
+            Args:
+                maturities (Optional[Sequence[str]], optional): Value used to control or describe maturities for this operation. Defaults to None.
+                url (Optional[str], optional): HTTP or feed URL to request. Defaults to None.
+
+            Returns:
+                Tuple[pd.DataFrame, pd.DataFrame]: DataFrame containing the values and columns described above.
         """
         if maturities is None:
             maturities = self.ECB_CURVE_MATURITIES
@@ -765,7 +1122,14 @@ class MacroDataLoader(BaseLoader):
         last_day = px.index[-1]
 
         def at(days: int) -> pd.Series:
-            """Curve observed `days` before the latest date."""
+            """Curve observed `days` before the latest date.
+
+                Args:
+                    days (int): Number of trailing calendar days to include in the requested history.
+
+                Returns:
+                    pd.Series: Series containing the values described above.
+            """
             return px[px.index <= last_day - pd.Timedelta(days=days)].iloc[-1]
 
         wide = pd.DataFrame({"6M Ago": at(182), "1M Ago": at(30), "Last": px.iloc[-1]})
@@ -785,7 +1149,17 @@ class MacroDataLoader(BaseLoader):
     ) -> pd.DataFrame:
         """Daily price history of a MarketWatch 'future' or 'bond' symbol, newest first.
 
-        MarketWatch only serves ~1 year per request, so the span is fetched in 365-day chunks.
+            MarketWatch only serves ~1 year per request, so the span is fetched in 365-day chunks.
+
+            Args:
+                symbol (str): Value used to control or describe symbol for this operation.
+                instrument_type (str): Value used to control or describe instrument type for this operation.
+                end_date (pd.Timestamp): Value used to control or describe end date for this operation.
+                years (Optional[int], optional): Value used to control or describe years for this operation. Defaults to None.
+                base_url (Optional[str], optional): Value used to control or describe base url for this operation. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         if years is None:
             years = self.MARKET_WATCH_YEARS
@@ -802,13 +1176,27 @@ class MacroDataLoader(BaseLoader):
         return pd.concat(chunks)
 
     def get_eurex_deliverable_bonds(self, url: Optional[str] = None) -> pd.DataFrame:
-        """Raw Eurex deliverable bonds + conversion factors (filter with util.filter_deliverable_bonds)."""
+        """Raw Eurex deliverable bonds + conversion factors (filter with util.filter_deliverable_bonds).
+
+            Args:
+                url (Optional[str], optional): HTTP or feed URL to request. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         if url is None:
             url = self.EUREX_DELIVERABLE_BONDS_URL
         return self.read_csv_url(url, sep=";")
 
     def get_eurex_daily_stats(self, url: Optional[str] = None) -> pd.DataFrame:
-        """Eurex traded contracts / open interest by product group; 'Total' is numeric."""
+        """Eurex traded contracts / open interest by product group; 'Total' is numeric.
+
+            Args:
+                url (Optional[str], optional): HTTP or feed URL to request. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         if url is None:
             url = self.EUREX_STATS_URL
         stats = self.read_html_url(url)[0]
@@ -844,7 +1232,14 @@ class PowerDataLoader(BaseLoader):
     SPARK_HISTORY_DAYS = 120
 
     def __init__(self, market: Optional["MarketDataLoader"] = None, **settings: Any) -> None:
-        """Create the loader. `market` supplies prices for the spark spread (a default one is created if omitted)."""
+        """Create the loader. `market` supplies prices for the spark spread (a default one is created if omitted).
+
+            Args:
+                market (Optional['MarketDataLoader'], optional): Value used to control or describe market for this operation. Defaults to None.
+
+            Returns:
+                None: None. Performs the documented operation without returning a value.
+        """
         super().__init__(**settings)
         self.market = (
             market
@@ -855,7 +1250,14 @@ class PowerDataLoader(BaseLoader):
         )
 
     def _energy_charts(self, endpoint: str, **params: str) -> dict:
-        """GET a JSON endpoint of the Energy-Charts API (throttled, retries on HTTP 429)."""
+        """GET a JSON endpoint of the Energy-Charts API (throttled, retries on HTTP 429).
+
+            Args:
+                endpoint (str): Value used to control or describe endpoint for this operation.
+
+            Returns:
+                dict: dict: Result described above.
+        """
         for attempt in range(4):
             time.sleep(0.4)
             try:
@@ -869,7 +1271,14 @@ class PowerDataLoader(BaseLoader):
     def get_day_ahead_prices(self, days_back: int = 2, days_ahead: int = 1) -> pd.DataFrame:
         """Hourly day-ahead power prices (EUR/MWh) for the German bidding zone.
 
-        Columns: Time (Berlin, tz-naive), Price. Includes the next day once it is published.
+            Columns: Time (Berlin, tz-naive), Price. Includes the next day once it is published.
+
+            Args:
+                days_back (int, optional): Number of trailing calendar days to include before the current date. Defaults to 2.
+                days_ahead (int, optional): Number of calendar days beyond the current date to include. Defaults to 1.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         today = pd.Timestamp.now().normalize()
         data = self._energy_charts(
@@ -886,7 +1295,13 @@ class PowerDataLoader(BaseLoader):
     def get_power_generation(self, days: Optional[int] = None) -> pd.DataFrame:
         """Daily average German net generation (GW) per technology group; long format.
 
-        Columns: Date, Technology, GW. Groups are defined in config.POWER_GENERATION_GROUPS.
+            Columns: Date, Technology, GW. Groups are defined in config.POWER_GENERATION_GROUPS.
+
+            Args:
+                days (Optional[int], optional): Number of trailing calendar days to include in the requested history. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         if days is None:
             days = self.POWER_GENERATION_DAYS
@@ -912,7 +1327,13 @@ class PowerDataLoader(BaseLoader):
     def get_power_fundamentals(self, days: Optional[int] = None) -> pd.DataFrame:
         """Hourly German price joined with load, wind+solar and residual load (GW).
 
-        Columns: Time, Price, Load, Wind+Solar, Residual, RE share %.
+            Columns: Time, Price, Load, Wind+Solar, Residual, RE share %.
+
+            Args:
+                days (Optional[int], optional): Number of trailing calendar days to include in the requested history. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         if days is None:
             days = self.POWER_FUNDAMENTALS_DAYS
@@ -930,7 +1351,14 @@ class PowerDataLoader(BaseLoader):
         return power.join(price, how="inner").dropna().reset_index(names="Time")
 
     def get_power_price_stats(self, price: pd.DataFrame) -> pd.DataFrame:
-        """Day-ahead statistics over rolling windows: average, p10, p90, max, negative hours, hours > 200."""
+        """Day-ahead statistics over rolling windows: average, p10, p90, max, negative hours, hours > 200.
+
+            Args:
+                price (pd.DataFrame): Value used to control or describe price for this operation.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         rows = []
         end = price["Time"].max()
         for days in self.POWER_STATS_WINDOWS:
@@ -952,8 +1380,14 @@ class PowerDataLoader(BaseLoader):
     def get_clean_spark_spread(self, days: Optional[int] = None) -> pd.DataFrame:
         """Daily German base power vs gas-fired generation cost (EUR/MWh_el).
 
-        Columns: Power, Gas cost, Carbon cost, Clean spark spread. Gas cost = TTF / efficiency,
-        carbon cost = carbon price x 0.202 / efficiency. The carbon series is a proxy (see config).
+            Columns: Power, Gas cost, Carbon cost, Clean spark spread. Gas cost = TTF / efficiency,
+            carbon cost = carbon price x 0.202 / efficiency. The carbon series is a proxy (see config).
+
+            Args:
+                days (Optional[int], optional): Number of trailing calendar days to include in the requested history. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         if days is None:
             days = self.SPARK_HISTORY_DAYS
@@ -972,7 +1406,13 @@ class PowerDataLoader(BaseLoader):
     def get_power_outlook(self, days: Optional[int] = None) -> pd.DataFrame:
         """Hourly forecast (GW) for German wind and solar generation, one request per day.
 
-        Columns: Time, Wind onshore, Wind offshore, Solar, Wind. Days without a published forecast are skipped.
+            Columns: Time, Wind onshore, Wind offshore, Solar, Wind. Days without a published forecast are skipped.
+
+            Args:
+                days (Optional[int], optional): Number of trailing calendar days to include in the requested history. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         if days is None:
             days = self.POWER_OUTLOOK_DAYS
@@ -1036,7 +1476,14 @@ class EnergyFundamentalsLoader(BaseLoader):
 
     @cached
     def get_eia_series(self, label: str) -> pd.Series:
-        """Weekly EIA series (converted to its display unit), indexed by week-ending date."""
+        """Weekly EIA series (converted to its display unit), indexed by week-ending date.
+
+            Args:
+                label (str): Display label assigned to the returned series or section.
+
+            Returns:
+                pd.Series: Series containing the values described above.
+        """
         area, series, divisor, _ = self.EIA_SERIES[label]
         raw = self.http_get(self.EIA_URL.format(area=area, series=series)).content
         with warnings.catch_warnings():
@@ -1046,7 +1493,14 @@ class EnergyFundamentalsLoader(BaseLoader):
         return (s / divisor).rename(label)
 
     def get_eia_summary(self) -> pd.DataFrame:
-        """Latest weekly level, change vs previous week, and deviation from the 5-year average (same week)."""
+        """Latest weekly level, change vs previous week, and deviation from the 5-year average (same week).
+
+            Args:
+                None: No caller-supplied arguments.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         rows = []
         for label, (_, _, _, unit) in self.EIA_SERIES.items():
             try:
@@ -1073,8 +1527,14 @@ class EnergyFundamentalsLoader(BaseLoader):
     def get_cftc_positioning(self, years: Optional[int] = None) -> pd.DataFrame:
         """Managed-money positioning per market, weekly.
 
-        Columns: Date, Market, Long, Short, Net, Open Interest, Net % OI. Markets absent from the
-        report are skipped (names are configured in config.CFTC_MARKETS).
+            Columns: Date, Market, Long, Short, Net, Open Interest, Net % OI. Markets absent from the
+            report are skipped (names are configured in config.CFTC_MARKETS).
+
+            Args:
+                years (Optional[int], optional): Value used to control or describe years for this operation. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         if years is None:
             years = self.CFTC_HISTORY_YEARS
@@ -1108,7 +1568,14 @@ class EnergyFundamentalsLoader(BaseLoader):
         return out
 
     def get_positioning_summary(self, pos: pd.DataFrame) -> pd.DataFrame:
-        """Latest managed-money net position, week-on-week change and 3-year percentile per market."""
+        """Latest managed-money net position, week-on-week change and 3-year percentile per market.
+
+            Args:
+                pos (pd.DataFrame): Value used to control or describe pos for this operation.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         rows = []
         for market, g in pos.groupby("Market", sort=False):
             g = g.sort_values("Date")
@@ -1127,7 +1594,14 @@ class EnergyFundamentalsLoader(BaseLoader):
     def get_eia_seasonal_band(self, label: str, years: Optional[int] = None) -> pd.DataFrame:
         """Current year vs min / max / average of the previous `years` years by ISO week.
 
-        Columns: Week, Avg, Min, Max, Current.
+            Columns: Week, Avg, Min, Max, Current.
+
+            Args:
+                label (str): Display label assigned to the returned series or section.
+                years (Optional[int], optional): Value used to control or describe years for this operation. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         return seasonal_band(self.get_eia_series(label), years or self.EIA_BAND_YEARS)
 
@@ -1166,7 +1640,14 @@ class WeatherDataLoader(BaseLoader):
     HEATING_BASE_TEMP_C = 15.5
 
     def get_renewable_outlook(self) -> pd.DataFrame:
-        """Hourly outlook (local time): Wind GW, Solar GW, Temperature C, Wind index %, Solar index %."""
+        """Hourly outlook (local time): Wind GW, Solar GW, Temperature C, Wind index %, Solar index %.
+
+            Args:
+                None: No caller-supplied arguments.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         names = list(self.WEATHER_SITES)
         params = {
             "latitude": ",".join(str(self.WEATHER_SITES[n][0]) for n in names),
@@ -1209,7 +1690,14 @@ class WeatherDataLoader(BaseLoader):
         return out.reset_index()
 
     def get_daily_outlook(self, hourly: Optional[pd.DataFrame] = None) -> pd.DataFrame:
-        """Daily table from the hourly outlook: Wind GWh, Wind avg GW, Solar GWh, Temperature C, Heating degree days."""
+        """Daily table from the hourly outlook: Wind GWh, Wind avg GW, Solar GWh, Temperature C, Heating degree days.
+
+            Args:
+                hourly (Optional[pd.DataFrame], optional): Value used to control or describe hourly for this operation. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         if hourly is None:
             hourly = self.get_renewable_outlook()
         h = hourly.set_index("Time")
@@ -1259,7 +1747,15 @@ class GasStorageLoader(BaseLoader):
     GAS_OUTLOOK_ANALOG_YEARS = 3
 
     def _fetch(self, base_url: str, params: Dict[str, Any]) -> pd.DataFrame:
-        """Page through one AGSI / ALSI query (size 300) and return the raw `data` rows; waits on HTTP 429."""
+        """Page through one AGSI / ALSI query (size 300) and return the raw `data` rows; waits on HTTP 429.
+
+            Args:
+                base_url (str): Value used to control or describe base url for this operation.
+                params (Dict[str, Any]): Value used to control or describe params for this operation.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         rows: List[dict] = []
         page, last_page = 1, 1
         while page <= last_page:
@@ -1291,20 +1787,44 @@ class GasStorageLoader(BaseLoader):
 
     @staticmethod
     def _gas_day(df: pd.DataFrame) -> pd.DatetimeIndex:
-        """Gas-day index of a GIE frame (the field is `gasDayStartedOn` in live payloads, `gasDayStart` in the manual)."""
+        """Gas-day index of a GIE frame (the field is `gasDayStartedOn` in live payloads, `gasDayStart` in the manual).
+
+            Args:
+                df (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
+
+            Returns:
+                pd.DatetimeIndex: pd.DatetimeIndex: Result described above.
+        """
         col = "gasDayStartedOn" if "gasDayStartedOn" in df else "gasDayStart"
         return pd.DatetimeIndex(pd.to_datetime(df[col]), name="Gas day")
 
     @staticmethod
     def _num(df: pd.DataFrame, column: str) -> pd.Series:
-        """Numeric column, NaN when the platform does not deliver it."""
+        """Numeric column, NaN when the platform does not deliver it.
+
+            Args:
+                df (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
+                column (str): Value used to control or describe column for this operation.
+
+            Returns:
+                pd.Series: Series containing the values described above.
+        """
         if column not in df:
             return pd.Series(np.nan, index=df.index)
         return pd.to_numeric(df[column], errors="coerce")
 
     @staticmethod
     def _nested(df: pd.DataFrame, column: str, key: str) -> pd.Series:
-        """Numeric value of a nested field such as inventory.lng."""
+        """Numeric value of a nested field such as inventory.lng.
+
+            Args:
+                df (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
+                column (str): Value used to control or describe column for this operation.
+                key (str): Value used to control or describe key for this operation.
+
+            Returns:
+                pd.Series: Series containing the values described above.
+        """
         if column not in df:
             return pd.Series(np.nan, index=df.index)
         return pd.to_numeric(df[column].map(lambda v: v.get(key) if isinstance(v, dict) else np.nan), errors="coerce")
@@ -1313,7 +1833,14 @@ class GasStorageLoader(BaseLoader):
     def get_gas_storage(self, region: str = "EU", years: Optional[int] = None) -> pd.DataFrame:
         """Daily storage for one region, indexed by gas day.
 
-        Columns: Fill %, Gas TWh, Injection GWh/d, Withdrawal GWh/d, WGV TWh, Inj cap GWh/d, Wd cap GWh/d.
+            Columns: Fill %, Gas TWh, Injection GWh/d, Withdrawal GWh/d, WGV TWh, Inj cap GWh/d, Wd cap GWh/d.
+
+            Args:
+                region (str, optional): Value used to control or describe region for this operation. Defaults to 'EU'.
+                years (Optional[int], optional): Value used to control or describe years for this operation. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         if years is None:
             years = self.GAS_STORAGE_HISTORY_YEARS
@@ -1336,7 +1863,14 @@ class GasStorageLoader(BaseLoader):
         return out.sort_index().dropna(subset=["Fill %"])
 
     def get_gas_storage_summary(self, regions: Optional[Sequence[str]] = None) -> pd.DataFrame:
-        """One row per region: fill level, 1-week change, TWh, difference to the same week's prior-years average, net flow."""
+        """One row per region: fill level, 1-week change, TWh, difference to the same week's prior-years average, net flow.
+
+            Args:
+                regions (Optional[Sequence[str]], optional): Geographic regions to include in the request. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         if regions is None:
             regions = list(self.GAS_STORAGE_REGIONS)
         rows = []
@@ -1362,13 +1896,27 @@ class GasStorageLoader(BaseLoader):
         return pd.DataFrame(rows)
 
     def get_gas_storage_band(self, region: str = "EU") -> pd.DataFrame:
-        """Seasonal band (prior-years Avg / Min / Max by ISO week vs the current year) of the fill level."""
+        """Seasonal band (prior-years Avg / Min / Max by ISO week vs the current year) of the fill level.
+
+            Args:
+                region (str, optional): Value used to control or describe region for this operation. Defaults to 'EU'.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         return seasonal_band(self.get_gas_storage(region)["Fill %"], self.GAS_STORAGE_BAND_YEARS)
 
     def get_gas_storage_flows(self, region: str = "EU", days: int = 60) -> pd.DataFrame:
         """Injection / withdrawal and their technical capacities for the last `days` gas days, plus utilisation in %.
 
-        Columns: Injection, Withdrawal, Net, Inj utilisation %, Wd utilisation %, 7d net (GWh/d).
+            Columns: Injection, Withdrawal, Net, Inj utilisation %, Wd utilisation %, 7d net (GWh/d).
+
+            Args:
+                region (str, optional): Value used to control or describe region for this operation. Defaults to 'EU'.
+                days (int, optional): Number of trailing calendar days to include in the requested history. Defaults to 60.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         s = self.get_gas_storage(region).tail(days)
         out = pd.DataFrame(
@@ -1386,9 +1934,15 @@ class GasStorageLoader(BaseLoader):
     def get_gas_storage_outlook(self, region: str = "EU") -> pd.DataFrame:
         """Indicative fill level at the targets in GAS_OUTLOOK_TARGETS under two simple assumptions.
 
-        'Flow run-rate': the last 7-day average net flow continues unchanged. 'Prior-year analog': the average fill
-        change that happened between today's date and the same target in each of the last GAS_OUTLOOK_ANALOG_YEARS
-        years is added to today's fill. Both are mechanical extrapolations, not forecasts.
+            'Flow run-rate': the last 7-day average net flow continues unchanged. 'Prior-year analog': the average fill
+            change that happened between today's date and the same target in each of the last GAS_OUTLOOK_ANALOG_YEARS
+            years is added to today's fill. Both are mechanical extrapolations, not forecasts.
+
+            Args:
+                region (str, optional): Value used to control or describe region for this operation. Defaults to 'EU'.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         s = self.get_gas_storage(region)
         fill = s["Fill %"]
@@ -1416,7 +1970,14 @@ class GasStorageLoader(BaseLoader):
     def get_lng(self, region: str = "EU", days: Optional[int] = None) -> pd.DataFrame:
         """Daily LNG terminal data (ALSI) indexed by gas day.
 
-        Columns: Send-out GWh/d, Inventory 1000 m3, Inventory GWh, DTMI 1000 m3, DTRS GWh/d, Fill %, Send-out utilisation %.
+            Columns: Send-out GWh/d, Inventory 1000 m3, Inventory GWh, DTMI 1000 m3, DTRS GWh/d, Fill %, Send-out utilisation %.
+
+            Args:
+                region (str, optional): Value used to control or describe region for this operation. Defaults to 'EU'.
+                days (Optional[int], optional): Number of trailing calendar days to include in the requested history. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         code = self.LNG_REGIONS[region]
         days = days or self.LNG_HISTORY_DAYS
@@ -1438,7 +1999,14 @@ class GasStorageLoader(BaseLoader):
         return out.sort_index().dropna(subset=["Send-out GWh/d"])
 
     def get_lng_summary(self, regions: Optional[Sequence[str]] = None) -> pd.DataFrame:
-        """One row per region: latest send-out, 7d / 30d averages, send-out utilisation and tank fill."""
+        """One row per region: latest send-out, 7d / 30d averages, send-out utilisation and tank fill.
+
+            Args:
+                regions (Optional[Sequence[str]], optional): Geographic regions to include in the request. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         if regions is None:
             regions = list(self.LNG_REGIONS)
         rows = []
@@ -1529,13 +2097,26 @@ class EntsoeLoader(BaseLoader):
 
     @staticmethod
     def _strip_ns(tag: str) -> str:
-        """Drop the XML namespace from a tag name."""
+        """Drop the XML namespace from a tag name.
+
+            Args:
+                tag (str): Value used to control or describe tag for this operation.
+
+            Returns:
+                str: Text result described above.
+        """
         return tag.rsplit("}", 1)[-1]
 
     def _roots(self, **params: Any) -> List[ET.Element]:
         """GET one ENTSO-E request; returns the XML roots (several when the answer is a zip archive).
 
-        Raises RuntimeError with the platform's own reason on 'Acknowledgement' answers, e.g. 'No matching data found'.
+            Raises RuntimeError with the platform's own reason on 'Acknowledgement' answers, e.g. 'No matching data found'.
+
+            Args:
+                None: No caller-supplied arguments.
+
+            Returns:
+                List[ET.Element]: List of output flowables or records described above.
         """
         params["securityToken"] = self._api_key()
         for attempt in range(3):
@@ -1566,15 +2147,29 @@ class EntsoeLoader(BaseLoader):
         return roots
 
     def _query(self, **params: Any) -> ET.Element:
-        """GET one ENTSO-E document and return its XML root."""
+        """GET one ENTSO-E document and return its XML root.
+
+            Args:
+                None: No caller-supplied arguments.
+
+            Returns:
+                ET.Element: ET.Element: Result described above.
+        """
         return self._roots(**params)[0]
 
     def _parse_series(self, root: ET.Element, label_tag: str = "") -> pd.DataFrame:
         """Flatten every TimeSeries / Period / Point of a document into a tidy frame: Time (local), Value, Label.
 
-        Missing positions inside a period (curve type A03) are forward-filled; sub-hourly data are returned as is.
-        With `label_tag` (for example 'psrType') the text of that element becomes the Label; series that are
-        consumption (they carry outBiddingZone_Domain.mRID, e.g. pumped storage pumping) get the suffix ' (cons)'.
+            Missing positions inside a period (curve type A03) are forward-filled; sub-hourly data are returned as is.
+            With `label_tag` (for example 'psrType') the text of that element becomes the Label; series that are
+            consumption (they carry outBiddingZone_Domain.mRID, e.g. pumped storage pumping) get the suffix ' (cons)'.
+
+            Args:
+                root (ET.Element): Value used to control or describe root for this operation.
+                label_tag (str, optional): Value used to control or describe label tag for this operation. Defaults to ''.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         frames = []
         for series in (el for el in root.iter() if self._strip_ns(el.tag) == "TimeSeries"):
@@ -1606,7 +2201,15 @@ class EntsoeLoader(BaseLoader):
         return out.drop_duplicates(["Time", "Label"]).sort_values("Time").reset_index(drop=True)
 
     def _window(self, days_back: int, days_ahead: int) -> Dict[str, str]:
-        """periodStart / periodEnd parameters (UTC, yyyymmddHHMM) covering local midnight to local midnight."""
+        """periodStart / periodEnd parameters (UTC, yyyymmddHHMM) covering local midnight to local midnight.
+
+            Args:
+                days_back (int): Number of trailing calendar days to include before the current date.
+                days_ahead (int): Number of calendar days beyond the current date to include.
+
+            Returns:
+                Dict[str, str]: Dict[str, str]: Result described above.
+        """
         today = pd.Timestamp.now(tz=self.TIMEZONE).normalize()
         fmt = "%Y%m%d%H%M"
         return {
@@ -1615,12 +2218,28 @@ class EntsoeLoader(BaseLoader):
         }
 
     def _eic(self, zone: Optional[str]) -> str:
-        """EIC code of a zone label (home zone when None)."""
+        """EIC code of a zone label (home zone when None).
+
+            Args:
+                zone (Optional[str]): Bidding-zone identifier used for the request.
+
+            Returns:
+                str: Text result described above.
+        """
         return self.ENTSOE_ZONES[zone or self.ENTSOE_HOME_ZONE]
 
     # -- prices ---------------------------------------------------------------------------------------------
     def get_day_ahead_prices(self, zone: Optional[str] = None, days_back: int = 3, days_ahead: int = 1) -> pd.DataFrame:
-        """Day-ahead price of one bidding zone: columns Time, Price (EUR/MWh), in the market's native resolution."""
+        """Day-ahead price of one bidding zone: columns Time, Price (EUR/MWh), in the market's native resolution.
+
+            Args:
+                zone (Optional[str], optional): Bidding-zone identifier used for the request. Defaults to None.
+                days_back (int, optional): Number of trailing calendar days to include before the current date. Defaults to 3.
+                days_ahead (int, optional): Number of calendar days beyond the current date to include. Defaults to 1.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         eic = self._eic(zone)
         root = self._query(
             documentType="A44",
@@ -1635,7 +2254,16 @@ class EntsoeLoader(BaseLoader):
     def get_zone_price_comparison(
         self, zones: Optional[Sequence[str]] = None, days_back: int = 3, days_ahead: int = 1
     ) -> pd.DataFrame:
-        """Hourly day-ahead prices of several zones side by side (index Time, one column per zone)."""
+        """Hourly day-ahead prices of several zones side by side (index Time, one column per zone).
+
+            Args:
+                zones (Optional[Sequence[str]], optional): Bidding zones to include in the comparison. Defaults to None.
+                days_back (int, optional): Number of trailing calendar days to include before the current date. Defaults to 3.
+                days_ahead (int, optional): Number of calendar days beyond the current date to include. Defaults to 1.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         if zones is None:
             zones = self.ENTSOE_PRICE_ZONES
         cols = {}
@@ -1652,7 +2280,15 @@ class EntsoeLoader(BaseLoader):
         return pd.DataFrame(cols)
 
     def get_imbalance_prices(self, zone: Optional[str] = None, days_back: int = 2) -> pd.DataFrame:
-        """Imbalance settlement prices (A85) of a control area: columns Time, Imbalance (EUR/MWh, mean of categories)."""
+        """Imbalance settlement prices (A85) of a control area: columns Time, Imbalance (EUR/MWh, mean of categories).
+
+            Args:
+                zone (Optional[str], optional): Bidding-zone identifier used for the request. Defaults to None.
+                days_back (int, optional): Number of trailing calendar days to include before the current date. Defaults to 2.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         label = zone or self.ENTSOE_HOME_ZONE
         root = self._query(
             documentType="A85",
@@ -1680,7 +2316,16 @@ class EntsoeLoader(BaseLoader):
 
     # -- load, generation, forecasts ------------------------------------------------------------------------
     def get_load_forecast(self, zone: Optional[str] = None, days_back: int = 1, days_ahead: int = 2) -> pd.DataFrame:
-        """Day-ahead total load forecast (MW) and, where published, actual load: columns Time, Forecast MW, Actual MW."""
+        """Day-ahead total load forecast (MW) and, where published, actual load: columns Time, Forecast MW, Actual MW.
+
+            Args:
+                zone (Optional[str], optional): Bidding-zone identifier used for the request. Defaults to None.
+                days_back (int, optional): Number of trailing calendar days to include before the current date. Defaults to 1.
+                days_ahead (int, optional): Number of calendar days beyond the current date to include. Defaults to 2.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         eic = self._eic(zone)
         window = self._window(days_back, days_ahead)
         fc = self._parse_series(self._query(documentType="A65", processType="A01", outBiddingZone_Domain=eic, **window))
@@ -1699,7 +2344,16 @@ class EntsoeLoader(BaseLoader):
     def get_wind_solar_forecast(
         self, zone: Optional[str] = None, days_back: int = 1, days_ahead: int = 2
     ) -> pd.DataFrame:
-        """Day-ahead wind and solar generation forecast (MW): columns Time, Solar, Wind offshore, Wind onshore, Wind."""
+        """Day-ahead wind and solar generation forecast (MW): columns Time, Solar, Wind offshore, Wind onshore, Wind.
+
+            Args:
+                zone (Optional[str], optional): Bidding-zone identifier used for the request. Defaults to None.
+                days_back (int, optional): Number of trailing calendar days to include before the current date. Defaults to 1.
+                days_ahead (int, optional): Number of calendar days beyond the current date to include. Defaults to 2.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         eic = self._eic(zone)
         window = self._window(days_back, days_ahead)
         parts = {}
@@ -1722,7 +2376,14 @@ class EntsoeLoader(BaseLoader):
     def get_actual_generation(self, zone: Optional[str] = None, days_back: int = 7) -> pd.DataFrame:
         """Actual generation per production type (A75, MW, hourly means): index Time, one column per type.
 
-        Pumped-storage pumping is not included (it is consumption); a 'Wind' and 'Renewables' column are added.
+            Pumped-storage pumping is not included (it is consumption); a 'Wind' and 'Renewables' column are added.
+
+            Args:
+                zone (Optional[str], optional): Bidding-zone identifier used for the request. Defaults to None.
+                days_back (int, optional): Number of trailing calendar days to include before the current date. Defaults to 7.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         eic = self._eic(zone)
         root = self._query(documentType="A75", processType="A16", in_Domain=eic, **self._window(days_back, 0))
@@ -1736,7 +2397,15 @@ class EntsoeLoader(BaseLoader):
         return wide
 
     def get_forecast_error(self, zone: Optional[str] = None, days_back: int = 7) -> pd.DataFrame:
-        """Day-ahead forecast vs actual for wind and solar (MW, hourly): columns Wind fc, Wind act, Solar fc, Solar act."""
+        """Day-ahead forecast vs actual for wind and solar (MW, hourly): columns Wind fc, Wind act, Solar fc, Solar act.
+
+            Args:
+                zone (Optional[str], optional): Bidding-zone identifier used for the request. Defaults to None.
+                days_back (int, optional): Number of trailing calendar days to include before the current date. Defaults to 7.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         fc = self.get_wind_solar_forecast(zone, days_back=days_back, days_ahead=0).set_index("Time")
         act = self.get_actual_generation(zone, days_back=days_back)
         out = pd.DataFrame(
@@ -1753,7 +2422,16 @@ class EntsoeLoader(BaseLoader):
     def get_crossborder_flows(
         self, zone: Optional[str] = None, neighbors: Optional[Sequence[str]] = None, days_back: int = 3
     ) -> pd.DataFrame:
-        """Physical cross-border flows (A11, MW, hourly): net import (+) / export (-) of `zone` per neighbour."""
+        """Physical cross-border flows (A11, MW, hourly): net import (+) / export (-) of `zone` per neighbour.
+
+            Args:
+                zone (Optional[str], optional): Bidding-zone identifier used for the request. Defaults to None.
+                neighbors (Optional[Sequence[str]], optional): Value used to control or describe neighbors for this operation. Defaults to None.
+                days_back (int, optional): Number of trailing calendar days to include before the current date. Defaults to 3.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         eic = self._eic(zone)
         window = self._window(days_back, 0)
         cols = {}
@@ -1783,8 +2461,15 @@ class EntsoeLoader(BaseLoader):
     def get_outages(self, zone: Optional[str] = None, min_mw: Optional[float] = None) -> pd.DataFrame:
         """Generation unit unavailability (A80) overlapping the next ENTSOE_OUTAGE_DAYS_AHEAD days.
 
-        Columns: Unit, Type, Nominal MW, Unavailable MW, Start, End, Planned (True for planned maintenance).
-        Cancelled documents are dropped; the largest outages come first.
+            Columns: Unit, Type, Nominal MW, Unavailable MW, Start, End, Planned (True for planned maintenance).
+            Cancelled documents are dropped; the largest outages come first.
+
+            Args:
+                zone (Optional[str], optional): Bidding-zone identifier used for the request. Defaults to None.
+                min_mw (Optional[float], optional): Minimum unavailable generation capacity to include, in megawatts. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         min_mw = self.ENTSOE_OUTAGE_MIN_MW if min_mw is None else min_mw
         roots = self._roots(
@@ -1805,7 +2490,14 @@ class EntsoeLoader(BaseLoader):
                 avail = float(flat.get("quantity") or 0.0)
 
                 def local(key: str) -> Any:
-                    """Local-time timestamp of an ISO element, NaT when missing."""
+                    """Local-time timestamp of an ISO element, NaT when missing.
+
+                        Args:
+                            key (str): Value used to control or describe key for this operation.
+
+                        Returns:
+                            Any: Any: Result described above.
+                    """
                     return (
                         pd.Timestamp(flat[key]).tz_convert(self.TIMEZONE).tz_localize(None) if flat.get(key) else pd.NaT
                     )
@@ -1855,6 +2547,13 @@ class EnergyQuantifiedLoader(BaseLoader):
         "DE consumption": "DE Consumption MWh/h 15min Forecast",
     }
     EQ_OHLC_CURVES = {"EEX DE Base": "DE Futures Power Base EUR/MWh EEX OHLC"}
+    EQ_EEX_OHLC_CURVES = {
+        "EEX DE Base": "DE Futures Power Base EUR/MWh EEX OHLC",
+        "EEX DE Peak": "DE Futures Power Peak EUR/MWh EEX OHLC",
+    }
+    EQ_SPOT_SEARCH = "DE Price Spot EUR/MWh EPEX"
+    EQ_SPOT_HISTORY_DAYS = 90
+    EQ_SPOT_FREQUENCY = "PT1H"
     EQ_FORECAST_TAG = "ec"  # model used for day-ahead accuracy; falls back to the curve's first tag
     EQ_HISTORY_DAYS = 14
     EQ_FORECAST_DAYS = 7
@@ -1862,7 +2561,14 @@ class EnergyQuantifiedLoader(BaseLoader):
 
     @property
     def client(self) -> Any:
-        """The authenticated EnergyQuantified client (created on first use)."""
+        """The authenticated EnergyQuantified client (created on first use).
+
+            Args:
+                None: No caller-supplied arguments.
+
+            Returns:
+                Any: Any: Result described above.
+        """
         if "client" not in self._cache:
             try:
                 from energyquantified import EnergyQuantified
@@ -1872,13 +2578,29 @@ class EnergyQuantifiedLoader(BaseLoader):
         return self._cache["client"]
 
     def _frequency(self, name: Optional[str] = None) -> Any:
-        """Resolve a frequency name such as 'PT1H' / 'P1D' to the library enum."""
+        """Resolve a frequency name such as 'PT1H' / 'P1D' to the library enum.
+
+            Args:
+                name (Optional[str], optional): Display name or identifier of the object being processed. Defaults to None.
+
+            Returns:
+                Any: Any: Result described above.
+        """
         from energyquantified.time import Frequency
 
         return getattr(Frequency, name or self.EQ_FREQUENCY)
 
     def search_curves(self, query: str, limit: int = 20, only_subscribed: Optional[bool] = None) -> pd.DataFrame:
-        """Find curves by free text: columns Name, Type, Area, Frequency, Unit, Subscription."""
+        """Find curves by free text: columns Name, Type, Area, Frequency, Unit, Subscription.
+
+            Args:
+                query (str): Search phrase used to discover matching data or records.
+                limit (int, optional): Maximum number of matching records to return. Defaults to 20.
+                only_subscribed (Optional[bool], optional): Value used to control or describe only subscribed for this operation. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         curves = self.client.metadata.curves(q=query, page_size=limit, only_subscribed=only_subscribed)
         return pd.DataFrame(
             [
@@ -1895,7 +2617,15 @@ class EnergyQuantifiedLoader(BaseLoader):
         )
 
     def resolve_curve(self, name_or_query: str, curve_type: Optional[str] = None) -> str:
-        """Exact curve name for a configured name / search phrase (cached); raises RuntimeError when nothing matches."""
+        """Exact curve name for a configured name / search phrase (cached); raises RuntimeError when nothing matches.
+
+            Args:
+                name_or_query (str): Value used to control or describe name or query for this operation.
+                curve_type (Optional[str], optional): Value used to control or describe curve type for this operation. Defaults to None.
+
+            Returns:
+                str: Text result described above.
+        """
         key = ("curve", name_or_query, curve_type)
         if key in self._cache:
             return self._cache[key]
@@ -1917,7 +2647,15 @@ class EnergyQuantifiedLoader(BaseLoader):
 
     @staticmethod
     def _to_frame(ts: Any, label: str) -> pd.DataFrame:
-        """Convert an EQ Timeseries into a frame with Time (tz-naive local) and one value column named `label`."""
+        """Convert an EQ Timeseries into a frame with Time (tz-naive local) and one value column named `label`.
+
+            Args:
+                ts (Any): Value used to control or describe ts for this operation.
+                label (str): Display label assigned to the returned series or section.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         df = ts.to_pandas_dataframe(name=label, single_level_header=True)
         df.index = pd.to_datetime(df.index)
         if df.index.tz is not None:
@@ -1933,7 +2671,18 @@ class EnergyQuantifiedLoader(BaseLoader):
         days_ahead: int = 0,
         frequency: Optional[str] = None,
     ) -> pd.DataFrame:
-        """Actuals curve (curve_type TIMESERIES) for the last `days_back` days; columns Time, <label>."""
+        """Actuals curve (curve_type TIMESERIES) for the last `days_back` days; columns Time, <label>.
+
+            Args:
+                curve (str): Vendor curve name or configured identifier to query.
+                label (Optional[str], optional): Display label assigned to the returned series or section. Defaults to None.
+                days_back (Optional[int], optional): Number of trailing calendar days to include before the current date. Defaults to None.
+                days_ahead (int, optional): Number of calendar days beyond the current date to include. Defaults to 0.
+                frequency (Optional[str], optional): Time-series sampling frequency requested from the provider. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         if days_back is None:
             days_back = self.EQ_HISTORY_DAYS
         today = pd.Timestamp.now().normalize()
@@ -1948,16 +2697,41 @@ class EnergyQuantifiedLoader(BaseLoader):
     def get_actuals_table(
         self, curves: Optional[Dict[str, str]] = None, days_back: Optional[int] = None
     ) -> pd.DataFrame:
-        """Several actuals curves side by side (columns Time + one per label, MWh/h); skips unavailable curves."""
+        """Several actuals curves side by side (columns Time + one per label, MWh/h); skips unavailable curves.
+
+            Args:
+                curves (Optional[Dict[str, str]], optional): Mapping from display labels to vendor curve names or search phrases. Defaults to None.
+                days_back (Optional[int], optional): Number of trailing calendar days to include before the current date. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         return self._merge(curves or self.EQ_ACTUAL_CURVES, lambda c, l: self.get_timeseries(c, l, days_back))
 
     def get_forecast(self, curve: str, label: Optional[str] = None, frequency: Optional[str] = None) -> pd.DataFrame:
-        """Latest forecast instance of an INSTANCE curve; columns Time, <label>."""
+        """Latest forecast instance of an INSTANCE curve; columns Time, <label>.
+
+            Args:
+                curve (str): Vendor curve name or configured identifier to query.
+                label (Optional[str], optional): Display label assigned to the returned series or section. Defaults to None.
+                frequency (Optional[str], optional): Time-series sampling frequency requested from the provider. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         ts = self.client.instances.latest(self.resolve_curve(curve, "INSTANCE"), frequency=self._frequency(frequency))
         return self._to_frame(ts, label or curve).reset_index()
 
     def _merge(self, curves: Dict[str, str], fetch: Callable[[str, str], pd.DataFrame]) -> pd.DataFrame:
-        """Fetch several curves, merge on Time and skip the ones the key cannot read."""
+        """Fetch several curves, merge on Time and skip the ones the key cannot read.
+
+            Args:
+                curves (Dict[str, str]): Mapping from display labels to vendor curve names or search phrases.
+                fetch (Callable[[str, str], pd.DataFrame]): Value used to control or describe fetch for this operation.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         merged: Optional[pd.DataFrame] = None
         for label, curve in curves.items():
             try:
@@ -1975,11 +2749,28 @@ class EnergyQuantifiedLoader(BaseLoader):
     def get_forecast_table(
         self, curves: Optional[Dict[str, str]] = None, frequency: Optional[str] = None
     ) -> pd.DataFrame:
-        """Several forecast curves side by side (columns Time + one per label, MWh/h); skips unavailable curves."""
+        """Several forecast curves side by side (columns Time + one per label, MWh/h); skips unavailable curves.
+
+            Args:
+                curves (Optional[Dict[str, str]], optional): Mapping from display labels to vendor curve names or search phrases. Defaults to None.
+                frequency (Optional[str], optional): Time-series sampling frequency requested from the provider. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         return self._merge(curves or self.EQ_FORECAST_CURVES, lambda c, l: self.get_forecast(c, l, frequency))
 
     def get_day_ahead_forecast(self, curve: str, label: str, days_back: Optional[int] = None) -> pd.DataFrame:
-        """What the model said the day before: day-ahead 'relative' forecast issued before 12:00 (columns Time, <label>)."""
+        """What the model said the day before: day-ahead 'relative' forecast issued before 12:00 (columns Time, <label>).
+
+            Args:
+                curve (str): Vendor curve name or configured identifier to query.
+                label (str): Display label assigned to the returned series or section.
+                days_back (Optional[int], optional): Number of trailing calendar days to include before the current date. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         from datetime import time as dtime
 
         name = self.resolve_curve(curve, "INSTANCE")
@@ -2001,7 +2792,13 @@ class EnergyQuantifiedLoader(BaseLoader):
     def get_forecast_accuracy(self, days_back: Optional[int] = None) -> pd.DataFrame:
         """Day-ahead forecast vs actual for every label present in both EQ_FORECAST_CURVES and EQ_ACTUAL_CURVES.
 
-        Columns: Time, then '<label> fc' and '<label> act' (MWh/h).
+            Columns: Time, then '<label> fc' and '<label> act' (MWh/h).
+
+            Args:
+                days_back (Optional[int], optional): Number of trailing calendar days to include before the current date. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         merged: Optional[pd.DataFrame] = None
         for label, fc_curve in self.EQ_FORECAST_CURVES.items():
@@ -2025,7 +2822,17 @@ class EnergyQuantifiedLoader(BaseLoader):
     def get_front_month(
         self, curve: Optional[str] = None, days: int = 90, period: str = "month", front: int = 1
     ) -> pd.DataFrame:
-        """Settlement history of a continuous front contract of an OHLC curve; columns Time, Settlement."""
+        """Settlement history of a continuous front contract of an OHLC curve; columns Time, Settlement.
+
+            Args:
+                curve (Optional[str], optional): Vendor curve name or configured identifier to query. Defaults to None.
+                days (int, optional): Number of trailing calendar days to include in the requested history. Defaults to 90.
+                period (str, optional): Delivery or aggregation period for the requested futures contract. Defaults to 'month'.
+                front (int, optional): Nearest-contract rank, where 1 selects the front contract. Defaults to 1.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         curve = self.resolve_curve(curve or next(iter(self.EQ_OHLC_CURVES.values())), "OHLC")
         today = pd.Timestamp.now().normalize()
         ts = self.client.ohlc.load_front_as_timeseries(
@@ -2041,8 +2848,14 @@ class EnergyQuantifiedLoader(BaseLoader):
     def get_forward_curve(self, curve: Optional[str] = None) -> pd.DataFrame:
         """Latest settlement of every listed contract as one forward curve.
 
-        Columns: Contract (label such as 'Dec-26', 'Q1-27', 'Cal-27'), Period (Day / Week / Month / Quarter / Season / Year),
-        Start, Settlement, plus Trading day in the frame attribute `attrs['traded']` when known.
+            Columns: Contract (label such as 'Dec-26', 'Q1-27', 'Cal-27'), Period (Day / Week / Month / Quarter / Season / Year),
+            Start, Settlement, plus Trading day in the frame attribute `attrs['traded']` when known.
+
+            Args:
+                curve (Optional[str], optional): Vendor curve name or configured identifier to query. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         name = self.resolve_curve(curve or next(iter(self.EQ_OHLC_CURVES.values())), "OHLC")
         periods = self.client.ohlc.latest_as_periods(name).data
@@ -2070,3 +2883,145 @@ class EnergyQuantifiedLoader(BaseLoader):
         if not rows:
             raise RuntimeError(f"no contracts returned for {name}")
         return pd.DataFrame(rows).sort_values("Start").reset_index(drop=True)
+
+    def get_epex_spot_history(self, days_back: Optional[int] = None) -> pd.DataFrame:
+        """Load subscribed German EPEX day-ahead spot prices from the best matching EQ time-series curve.
+
+            Args:
+                days_back (Optional[int]): Calendar days to retrieve. Defaults to EQ_SPOT_HISTORY_DAYS.
+
+            Returns:
+                pd.DataFrame: Hourly prices with columns Time and EPEX Spot, in the curve's quoted unit.
+        """
+        days = self.EQ_SPOT_HISTORY_DAYS if days_back is None else days_back
+        cache_key = ("epex_spot_curve", self.EQ_SPOT_SEARCH)
+        curve = self._cache.get(cache_key)
+        if curve is None:
+            candidates = []
+            for subscription in (True, None):
+                try:
+                    candidates = self.client.metadata.curves(
+                        q=self.EQ_SPOT_SEARCH,
+                        curve_type="TIMESERIES",
+                        only_subscribed=subscription,
+                        page_size=50,
+                    )
+                except Exception as exc:  # noqa: BLE001 - attempt alternate catalogue search
+                    logger.info("EQ EPEX curve search failed: %s", exc)
+                    continue
+                if candidates:
+                    break
+            names = [c.name for c in candidates]
+            matches = [name for name in names if "epex" in name.lower() and "de" in name.lower() and "spot" in name.lower()]
+            if not matches:
+                raise RuntimeError("no German EPEX spot time-series curve found in the EQ catalogue")
+            curve = matches[0]
+            self._cache[cache_key] = curve
+        today = pd.Timestamp.now().normalize()
+        ts = self.client.timeseries.load(
+            curve,
+            begin=(today - pd.Timedelta(days=days)).date(),
+            end=(today + pd.Timedelta(days=1)).date(),
+            frequency=self._frequency(self.EQ_SPOT_FREQUENCY),
+        )
+        return self._to_frame(ts, "EPEX Spot").reset_index()
+
+
+class RebaseEnergyLoader(BaseLoader):
+    """Fetch European power-system time series from the Rebase Grid API.
+
+    Args:
+        None: Configure this loader through ``from_config`` or its uppercase settings.
+    """
+
+    API_KEY_ENV = "RebaseEnergyAPI"
+    REBASE_BASE_URL = "https://grid.rebase.energy/api/v1"
+    REBASE_ENTITY = "DE-LU"
+    REBASE_PROVIDER = "entsoe"
+    REBASE_HISTORY_DAYS = 3
+    REBASE_SERIES = {
+        "Day-ahead price": "price.day_ahead.day_ahead_auction_price",
+        "Load": "consumption.realised_load.total_load",
+        "Wind onshore": "production.realised_output.actual_generation_per_type.wind_onshore",
+        "Solar": "production.realised_output.actual_generation_per_type.solar",
+    }
+
+    def get_series(self, slug: str, label: str, days_back: Optional[int] = None) -> pd.DataFrame:
+        """Retrieve one Rebase time series, retrying without a rejected key for open-access data.
+
+            Args:
+                slug (str): Rebase time-series identifier, such as the day-ahead price slug.
+                label (str): Display name assigned to the numeric values in the returned frame.
+                days_back (Optional[int]): Number of trailing calendar days to request. Defaults to REBASE_HISTORY_DAYS.
+
+            Returns:
+                pd.DataFrame: Sorted observations with columns Time and ``label``.
+        """
+        days = self.REBASE_HISTORY_DAYS if days_back is None else days_back
+        end = pd.Timestamp.now(tz="UTC").floor("h")
+        start = end - pd.Timedelta(days=days)
+        url = f"{self.REBASE_BASE_URL}/entities/{self.REBASE_ENTITY}/timeseries/{slug}/values"
+        params = {"provider": self.REBASE_PROVIDER, "start": start.isoformat(), "end": end.isoformat()}
+        api_key = self.API_KEY or os.environ.get(self.API_KEY_ENV, "")
+        headers = dict(self.HTTP_HEADERS)
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        response = requests.get(url, params=params, headers=headers, timeout=self.HTTP_TIMEOUT)
+        if response.status_code == 401 and api_key:
+            logger.warning("Rebase rejected the configured API key; retrying '%s' without a key under open access", slug)
+            response = requests.get(url, params=params, headers=self.HTTP_HEADERS, timeout=self.HTTP_TIMEOUT)
+        response.raise_for_status()
+        payload = response.json()
+        records = payload
+        if isinstance(payload, dict):
+            for key in ("values", "data", "results", "items"):
+                if isinstance(payload.get(key), list):
+                    records = payload[key]
+                    break
+        if not isinstance(records, list):
+            raise RuntimeError(f"Rebase returned an unsupported payload for {slug}")
+        rows = []
+        for item in records:
+            if isinstance(item, dict):
+                stamp = next((item[k] for k in ("timestamp", "time", "datetime", "date", "start") if k in item), None)
+                value = next((item[k] for k in ("value", "v", "amount") if k in item), None)
+            elif isinstance(item, (list, tuple)) and len(item) >= 2:
+                stamp, value = item[0], item[1]
+            else:
+                continue
+            if stamp is not None and value is not None:
+                try:
+                    rows.append({"Time": pd.Timestamp(stamp), label: float(value)})
+                except (TypeError, ValueError):
+                    continue
+        if not rows:
+            raise RuntimeError(f"Rebase returned no parseable observations for {slug}")
+        result = pd.DataFrame(rows).drop_duplicates("Time").sort_values("Time").reset_index(drop=True)
+        if result["Time"].dt.tz is not None:
+            result["Time"] = result["Time"].dt.tz_convert(self.TIMEZONE).dt.tz_localize(None)
+        return result
+
+    def get_german_power(self, days_back: Optional[int] = None) -> pd.DataFrame:
+        """Merge configured German power prices, load, wind and solar actuals by observation time.
+
+            Args:
+                days_back (Optional[int]): Number of trailing calendar days to request for each series.
+                    Defaults to REBASE_HISTORY_DAYS.
+
+            Returns:
+                pd.DataFrame: Outer-joined Rebase observations with a Time column and available series columns.
+        """
+        frames = []
+        for label, slug in self.REBASE_SERIES.items():
+            try:
+                frames.append(self.get_series(slug, label, days_back))
+            except MissingApiKey:
+                raise
+            except Exception as exc:  # noqa: BLE001 - individual series may be unlicensed or temporarily unavailable
+                logger.warning("Rebase series '%s' skipped: %s", label, exc)
+        if not frames:
+            raise RuntimeError("no configured Rebase Grid series were available")
+        merged = frames[0]
+        for frame in frames[1:]:
+            merged = merged.merge(frame, on="Time", how="outer")
+        return merged.sort_values("Time").reset_index(drop=True)

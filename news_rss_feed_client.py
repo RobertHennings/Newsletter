@@ -20,7 +20,14 @@ NEWS_COLUMNS = ["Published", "Title", "Summary", "Link", "Source"]
 
 
 def _ensure_pkg_resources() -> None:
-    """FinNews imports pkg_resources, which recent setuptools versions no longer ship; provide a minimal stand-in."""
+    """FinNews imports pkg_resources, which recent setuptools versions no longer ship; provide a minimal stand-in.
+
+        Args:
+            None: No caller-supplied arguments.
+
+        Returns:
+            None: None. Performs the documented operation without returning a value.
+    """
     try:
         import pkg_resources  # noqa: F401
     except ImportError:
@@ -30,7 +37,15 @@ def _ensure_pkg_resources() -> None:
         import types
 
         def resource_filename(package: str, resource: str) -> str:
-            """Path of a file inside an installed package."""
+            """Path of a file inside an installed package.
+
+                Args:
+                    package (str): Value used to control or describe package for this operation.
+                    resource (str): Value used to control or describe resource for this operation.
+
+                Returns:
+                    str: Text result described above.
+            """
             spec = importlib.util.find_spec(package)
             base = os.path.dirname(spec.origin) if spec and spec.origin else ""
             return os.path.join(base, resource)
@@ -214,7 +229,16 @@ class NewsFeedClient(BaseLoader):
     TRADING_ECONOMICS_URL = "https://tradingeconomics.com"
 
     def parse_feed(self, url: str, source: str, extra_fields: Optional[List[str]] = None) -> pd.DataFrame:
-        """Fetch and parse RSS/Atom with configured HTTP timeout and clear source errors."""
+        """Fetch and parse RSS/Atom with configured HTTP timeout and clear source errors.
+
+            Args:
+                url (str): HTTP or feed URL to request.
+                source (str): Value used to control or describe source for this operation.
+                extra_fields (Optional[List[str]], optional): Value used to control or describe extra fields for this operation. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         fields = {"Published": "published", "Title": "title", "Summary": "summary", "Link": "link"}
         for name in extra_fields or []:
             fields[name.capitalize()] = name
@@ -247,7 +271,15 @@ class NewsFeedClient(BaseLoader):
         return result
 
     def _finalise(self, df: pd.DataFrame, source: str) -> pd.DataFrame:
-        """Unify dtypes: tz-naive datetime in local time, Source column."""
+        """Unify dtypes: tz-naive datetime in local time, Source column.
+
+            Args:
+                df (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
+                source (str): Value used to control or describe source for this operation.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         df = df.copy()
         df["Source"] = source
         published = pd.to_datetime(df["Published"], utc=True, errors="coerce", format="mixed")
@@ -256,7 +288,14 @@ class NewsFeedClient(BaseLoader):
 
     @safe_call(default=lambda: pd.DataFrame(columns=NEWS_COLUMNS))
     def get_finnews_news(self, topic_dict: Optional[Dict[str, List[str]]] = None) -> pd.DataFrame:
-        """News from the FinNews library (CNBC, FT, WSJ, ...) restricted to the configured topics."""
+        """News from the FinNews library (CNBC, FT, WSJ, ...) restricted to the configured topics.
+
+            Args:
+                topic_dict (Optional[Dict[str, List[str]]], optional): Value used to control or describe topic dict for this operation. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         if topic_dict is None:
             topic_dict = self.FEED_TOPIC_DICT
         _ensure_pkg_resources()
@@ -284,7 +323,14 @@ class NewsFeedClient(BaseLoader):
         return pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(columns=NEWS_COLUMNS)
 
     def get_generic_feeds(self, feeds: Optional[Dict[str, str]] = None) -> pd.DataFrame:
-        """All plain RSS feeds from config.GENERIC_RSS_FEEDS."""
+        """All plain RSS feeds from config.GENERIC_RSS_FEEDS.
+
+            Args:
+                feeds (Optional[Dict[str, str]], optional): Value used to control or describe feeds for this operation. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         if feeds is None:
             feeds = self.GENERIC_RSS_FEEDS
         frames = []
@@ -298,7 +344,15 @@ class NewsFeedClient(BaseLoader):
     def get_trading_economics_feeds(
         self, countries: Optional[List[str]] = None, country_dict: Optional[Dict[str, str]] = None
     ) -> pd.DataFrame:
-        """Trading Economics country feeds plus the global latest-news feed."""
+        """Trading Economics country feeds plus the global latest-news feed.
+
+            Args:
+                countries (Optional[List[str]], optional): Value used to control or describe countries for this operation. Defaults to None.
+                country_dict (Optional[Dict[str, str]], optional): Value used to control or describe country dict for this operation. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         if countries is None:
             countries = self.TRADING_ECONOMICS_COUNTRIES
         if country_dict is None:
@@ -327,8 +381,18 @@ class NewsFeedClient(BaseLoader):
     ) -> pd.DataFrame:
         """Eurex 'Last Trading Day' events between week_start and week_end.
 
-        mode="Instrument": only the configured instruments. mode="Week": every expiry in the window.
-        week_start / week_end must be tz-aware (Europe/Berlin).
+            mode="Instrument": only the configured instruments. mode="Week": every expiry in the window.
+            week_start / week_end must be tz-aware (Europe/Berlin).
+
+            Args:
+                week_start (pd.Timestamp): Value used to control or describe week start for this operation.
+                week_end (pd.Timestamp): Value used to control or describe week end for this operation.
+                instruments (Optional[List[str]], optional): Value used to control or describe instruments for this operation. Defaults to None.
+                mode (Optional[str], optional): Value used to control or describe mode for this operation. Defaults to None.
+                feed_url (Optional[str], optional): Value used to control or describe feed url for this operation. Defaults to None.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
         """
         if instruments is None:
             instruments = self.EUREX_INSTRUMENTS
@@ -355,7 +419,14 @@ class NewsFeedClient(BaseLoader):
         return df[["Published", "Instrument"]].reset_index(drop=True)
 
     def get_market_news(self, since: pd.Timestamp) -> pd.DataFrame:
-        """All general news since `since`, newest first, capped per source and in total."""
+        """All general news since `since`, newest first, capped per source and in total.
+
+            Args:
+                since (pd.Timestamp): Value used to control or describe since for this operation.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         news = pd.concat([self.get_generic_feeds(), self.get_finnews_news()], ignore_index=True)
         if news.empty:
             return news
@@ -366,7 +437,14 @@ class NewsFeedClient(BaseLoader):
         return news.head(self.NEWS_MAX_TOTAL).reset_index(drop=True)
 
     def get_economics_news(self, since: pd.Timestamp) -> pd.DataFrame:
-        """Trading Economics headlines since `since`, newest first."""
+        """Trading Economics headlines since `since`, newest first.
+
+            Args:
+                since (pd.Timestamp): Value used to control or describe since for this operation.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         news = self.get_trading_economics_feeds()
         if news.empty:
             return news
@@ -375,7 +453,14 @@ class NewsFeedClient(BaseLoader):
         return news.head(self.TE_NEWS_MAX_TOTAL).reset_index(drop=True)
 
     def get_energy_news(self, since: pd.Timestamp) -> pd.DataFrame:
-        """Energy headlines since `since`: dedicated energy feeds plus keyword hits in general news."""
+        """Energy headlines since `since`: dedicated energy feeds plus keyword hits in general news.
+
+            Args:
+                since (pd.Timestamp): Value used to control or describe since for this operation.
+
+            Returns:
+                pd.DataFrame: DataFrame containing the values and columns described above.
+        """
         dedicated = self.get_generic_feeds(self.ENERGY_RSS_FEEDS)
         general = pd.concat(
             [self.get_generic_feeds(), self.get_finnews_news(), self.get_trading_economics_feeds()], ignore_index=True
@@ -390,7 +475,14 @@ class NewsFeedClient(BaseLoader):
         news["Published"] = pd.to_datetime(news["Published"])
         news = news[news["Published"] >= since].drop_duplicates(subset="Link")
         def classify(row: pd.Series) -> str:
-            """Tag an energy headline with the first matching configured news topic."""
+            """Tag an energy headline with the first matching configured news topic.
+
+                Args:
+                    row (pd.Series): Value used to control or describe row for this operation.
+
+                Returns:
+                    str: Text result described above.
+            """
             text = f"{row.get('Title', '')} {row.get('Summary', '')}".lower()
             for topic, keywords in self.ENERGY_NEWS_TOPICS.items():
                 if any(keyword.lower() in text for keyword in keywords):

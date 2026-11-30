@@ -1,6 +1,6 @@
 # API-key sources
 
-Four sources need a key. Everything else in the project is free and keyless. The loaders, sections, config entries
+Five sources can use a key. Everything else in the project is free and keyless. The loaders, sections, config entries
 and tests for the key sources are already in place, so switching one on is only a matter of providing the key.
 
 | Source | Loader class | Environment variable | Sections it feeds | Where to get the key |
@@ -8,6 +8,7 @@ and tests for the key sources are already in place, so switching one on is only 
 | GIE AGSI+ (EU gas storage) | `GasStorageLoader` | `GIE_API_KEY` | `gas_storage`, `lng` | https://agsi.gie.eu, free account, key in the account settings; one key also covers ALSI (LNG) |
 | ENTSO-E Transparency Platform | `EntsoeLoader` | `ENTSOE_API_KEY` | `entsoe_zones`, `entsoe_forecasts`, `entsoe_accuracy`, `entsoe_flows`, `entsoe_imbalance`, `entsoe_outages` | https://transparency.entsoe.eu, register, then e-mail the support desk (subject "Restful API access") to enable the token |
 | Energy Quantified | `EnergyQuantifiedLoader` | `EQ_API_KEY` | `eq_forecasts`, `eq_accuracy`, `eq_futures` | https://energyquantified.com, free key with limited catalogue |
+| Rebase Grid | `RebaseEnergyLoader` | `RebaseEnergyAPI` | `rebase_grid` | https://www.rebase.energy/grid-api; the configured Rebase endpoints can also allow lower-rate open access |
 | FRED (optional) | `MacroDataLoader` | `FRED_API_KEY` | credit spreads, US curve | https://fred.stlouisfed.org/docs/api/api_key.html; works without key |
 
 ## Switching a source on
@@ -37,9 +38,15 @@ Put the curve names you can access into `EQ_FORECAST_CURVES` (INSTANCE curves, i
 with a log line; the section only fails if none is available. The default names follow the vendor's naming scheme but
 were not verified against a live account, so expect to adjust them once.
 
-The OHLC curves are also the legal route to exchange prices (EEX power and carbon, ICE gas and carbon): there is no free
-public API for EEX or ICE, and scraping their sites is not permitted. If you license direct data from the exchange or a
-vendor, write one more loader class following [EXTENDING.md](EXTENDING.md).
+The Energy Quantified OHLC curves are the configured route to exchange settlement history (EEX power and carbon, ICE
+gas and carbon). Check the exchange and provider terms for your intended use and publication. The project also contains
+an optional public EEX dashboard client in `eex_market_data.py`; it is not required by the newsletter build.
+
+German EEX Base and Peak settlements and the EPEX day-ahead spot curve are configured separately in
+`EQ_EEX_OHLC_CURVES` and `EQ_SPOT_SEARCH`. The newsletter includes current forward settlements, a continuous
+front-month history, the latest EPEX delivery-day profile, and a power-benchmark comparison chapter. Access to each
+curve depends on your Energy Quantified subscription. The benchmark labels continuous-front-month returns as price
+proxies because it does not simulate a custom roll schedule or collateral interest.
 
 ## ENTSO-E notes
 
@@ -73,15 +80,20 @@ Built from the vendor documentation: GIE API manual v013, ENTSO-E RESTful API gu
 | Energy Quantified | `eq_forecasts` | Latest wind, solar, load, residual forecasts (needs a subscription for the curves) | instances / timeseries |
 | Energy Quantified | `eq_accuracy` | Day-ahead model forecast vs actual, bias and MAE | `instances.relative` + actuals |
 | Energy Quantified | `eq_futures` | Front-month history and forward strip (EEX power, TTF, EUA) | OHLC curves |
+| Rebase Grid | `rebase_grid` | Recent German day-ahead price, load, wind and solar actuals; simplified residual load and freshness | `/entities/{entity}/timeseries/{slug}/values` |
+| Energy Quantified | `epex_spot`, `eex_settlements`, `power_benchmarks` | Hourly EPEX prices, EEX Base/Peak settlements and historical price-return proxies | subscribed TIMESERIES and OHLC curves |
 
 Tuning knobs, all in `config.py`: `GAS_STORAGE_REGIONS`, `LNG_REGIONS`, `GAS_OUTLOOK_TARGETS`, `ENTSOE_HOME_ZONE`,
 `ENTSOE_PRICE_ZONES`, `ENTSOE_CONTROL_AREAS`, `ENTSOE_FLOW_NEIGHBORS`, `ENTSOE_OUTAGE_MIN_MW`,
-`ENTSOE_OUTAGE_DAYS_AHEAD`, `EQ_ACTUAL_CURVES`, `EQ_FORECAST_CURVES`, `EQ_FORECAST_TAG`, `EQ_OHLC_CURVES`, `EQ_FORWARD_STRIP`.
+`ENTSOE_OUTAGE_DAYS_AHEAD`, `REBASE_ENTITY`, `REBASE_PROVIDER`, `REBASE_HISTORY_DAYS`, `REBASE_SERIES`,
+`EQ_ACTUAL_CURVES`, `EQ_FORECAST_CURVES`, `EQ_FORECAST_TAG`, `EQ_OHLC_CURVES`, `EQ_EEX_OHLC_CURVES`,
+`EQ_SPOT_SEARCH`, `EQ_POWER_BENCHMARK_DAYS`, `EQ_FORWARD_STRIP`.
 
 ## First live run checklist
 
-All three loaders are tested offline with mocked responses (`python tests/test_key_loaders.py`), which proves the
-parsing logic but not live access. On the first run with real keys:
+The GIE, ENTSO-E and Energy Quantified API loaders have offline mocked-response checks (`python tests/test_key_loaders.py`),
+which verify parsing behavior, not live access. The Rebase Grid integration uses `tools/check_sources.py rebase` for a
+live request check; it retries without the configured key after a 401. On the first run with real keys:
 
 1. `python tools/check_sources.py key` - every line should turn from NOKEY to OK. Failures show the vendor message.
 2. ENTSO-E: access is granted by e-mail to transparency@entsoe.eu (subject "Restful API access"); a 401 means it is not active yet.

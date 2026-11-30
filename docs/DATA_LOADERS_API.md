@@ -13,6 +13,8 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 - `CORRELATION_DAYS` (default: `90`)
 - `CORRELATION_TICKERS` (default: `{'Brent': 'BZ=F', 'WTI': 'CL=F', 'Heating Oil': 'HO=F', 'RBOB': 'RB=F'`)
 - `ENERGY_REBASE_DAYS` (default: `90`)
+- `FACTOR_HISTORY_DAYS` (default: `1900`)
+- `FACTOR_TICKERS` (default: configured US-listed long-only factor ETF proxies and SPY)
 - `EURUSD_TICKER` (default: `EURUSD=X`)
 - `FUT_MONTH_DICT` (default: `{'January': 'F', 'February': 'G', 'March': 'H', 'April': 'J', 'May': '`)
 - `MWH_PER_MMBTU` (default: `0.293071`)
@@ -25,6 +27,7 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 | `get_correlation_matrix(days: int \| None = None) -> pandas.DataFrame` | Correlation of daily returns of the configured energy instruments. |
 | `get_curve_structure(curves: Dict[str, pandas.DataFrame]) -> pandas.DataFrame` | Term-structure summary: front price, spread to M3/M6/M12 and annualised 12M roll, shape label. |
 | `get_energy_spreads(days: int \| None = None) -> pandas.DataFrame` | Daily spread series: 3-2-1 crack (USD/bbl), Brent-WTI (USD/bbl), TTF-Henry Hub (USD/MMBtu). |
+| `get_factor_olympics(days: int \| None = None) -> Tuple[pandas.DataFrame, pandas.DataFrame]` | Five-year adjusted-price indices and return/risk summary, ranked by YTD return. |
 | `get_futures_tickers(root: str, years: int, months: Dict[str, str] \| None = None) -> List[str]` | Yahoo tickers (e.g. CLF27.NYM) for all contracts from next month on, for `years` years. |
 | `get_market_risk_table(ticker_dict: Dict[str, str]) -> pandas.DataFrame` | Per instrument: price, 20d realised vol (annualised), its 2y percentile, 52w range position, 50d MA gap. |
 | `get_performance_table(ticker_dict: Dict[str, str]) -> pandas.DataFrame` | Price plus 1-day / 7-day / 30-day / year-to-date percentage change per instrument. |
@@ -222,7 +225,10 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 - `EQ_FORECAST_TAG` (default: `ec`)
 - `EQ_FREQUENCY` (default: `PT1H`)
 - `EQ_HISTORY_DAYS` (default: `14`)
-- `EQ_OHLC_CURVES` (default: `{'EEX DE Base': 'DE Futures Power Base EUR/MWh EEX OHLC'}`)
+- `EQ_OHLC_CURVES` (default: configured gas and carbon futures curves)
+- `EQ_EEX_OHLC_CURVES` (default: German EEX Base and Peak futures curves)
+- `EQ_SPOT_SEARCH` (default: German EPEX spot curve search)
+- `EQ_SPOT_HISTORY_DAYS` (default: `90`)
 
 | Method | Returns / description |
 |---|---|
@@ -233,9 +239,28 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 | `get_forecast_table(curves: Dict[str, str] \| None = None, frequency: str \| None = None) -> pandas.DataFrame` | Several forecast curves side by side (columns Time + one per label, MWh/h); skips unavailable curves. |
 | `get_forward_curve(curve: str \| None = None) -> pandas.DataFrame` | Latest settlement of every listed contract as one forward curve. |
 | `get_front_month(curve: str \| None = None, days: int = 90, period: str = 'month', front: int = 1) -> pandas.DataFrame` | Settlement history of a continuous front contract of an OHLC curve; columns Time, Settlement. |
+| `get_epex_spot_history(days_back: int \| None = None) -> pandas.DataFrame` | Subscribed German EPEX hourly spot prices; columns Time, EPEX Spot. |
 | `get_timeseries(curve: str, label: str \| None = None, days_back: int \| None = None, days_ahead: int = 0, frequency: str \| None = None) -> pandas.DataFrame` | Actuals curve (curve_type TIMESERIES) for the last `days_back` days; columns Time, <label>. |
 | `resolve_curve(name_or_query: str, curve_type: str \| None = None) -> str` | Exact curve name for a configured name / search phrase (cached); raises RuntimeError when nothing matches. |
 | `search_curves(query: str, limit: int = 20, only_subscribed: bool \| None = None) -> pandas.DataFrame` | Find curves by free text: columns Name, Type, Area, Frequency, Unit, Subscription. |
+
+## RebaseEnergyLoader
+
+Fetches German price, load, wind and solar actuals from Rebase Grid. If the configured `RebaseEnergyAPI` key receives
+HTTP 401, the loader retries that request without the key for open-access data. `get_german_power()` skips individual
+series that are unavailable and merges observations by timestamp.
+
+Settings (override with `Loader(NAME=value)` or take from config.py with `Loader.from_config(cfg)`):
+
+- `REBASE_ENTITY` (default: `DE-LU`)
+- `REBASE_PROVIDER` (default: `entsoe`)
+- `REBASE_HISTORY_DAYS` (default: `3`)
+- `REBASE_SERIES` (configured German day-ahead price, load, wind-onshore and solar slugs)
+
+| Method | Returns / description |
+|---|---|
+| `get_series(slug: str, label: str, days_back: int \| None = None) -> pandas.DataFrame` | One Rebase Grid series with Time and the requested display column. |
+| `get_german_power(days_back: int \| None = None) -> pandas.DataFrame` | Outer-joined German power actuals, retaining each series' available timestamps. |
 
 ## EnergyFundamentalsLoader
 

@@ -21,6 +21,7 @@ CLASSES = [
     dl.GasStorageLoader,
     dl.EntsoeLoader,
     dl.EnergyQuantifiedLoader,
+    dl.RebaseEnergyLoader,
     dl.EnergyFundamentalsLoader,
     feeds.NewsFeedClient,
 ]

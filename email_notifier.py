@@ -44,11 +44,14 @@ class EmailNotifier:
     ) -> None:
         """Initial Parameters.
 
-        Args:
-            smtp_server (str): The SMTP server to use for sending emails.
-            smtp_port (int): The port to use for the SMTP server.
-            sender_email (str): The email address of the sender.
-            sender_password (str): The password for the sender's email account.
+            Args:
+                smtp_server (str): The SMTP server to use for sending emails.
+                smtp_port (int): The port to use for the SMTP server.
+                sender_email (str): The email address of the sender.
+                sender_password (str): The password for the sender's email account.
+
+            Returns:
+                None: None. Performs the documented operation without returning a value.
         """
         self._validate_email_address(address=sender_email, field_name="sender_email")
         self.smtp_server = smtp_server
@@ -59,13 +62,16 @@ class EmailNotifier:
     def _validate_email_address(self, address: str, field_name: str) -> None:
         """Reject malformed or header-injection email addresses.
 
-        Args:
-            address (str): The email address to validate.
-            field_name (str): The name of the field being validated (for error messages).
+            Args:
+                address (str): The email address to validate.
+                field_name (str): The name of the field being validated (for error messages).
 
-        Raises:
-            ValueError: If the email address is malformed or contains line breaks.
-            ValueError: If the email address is not valid.
+            Raises:
+                ValueError: If the email address is malformed or contains line breaks.
+                ValueError: If the email address is not valid.
+
+            Returns:
+                None: None. Performs the documented operation without returning a value.
         """
         _, parsed_address = parseaddr(address)
         if parsed_address != address or "@" not in parsed_address:
@@ -75,10 +81,13 @@ class EmailNotifier:
 
     def _encode_password(self, password: str) -> str:
         """Encode the password to URL readable format in case there are special
-        characters. This is a simple encoding method for demonstration purposes.
+            characters. This is a simple encoding method for demonstration purposes.
 
-        Args:
-            password (str): The password to encode.
+            Args:
+                password (str): The password to encode.
+
+            Returns:
+                str: Text result described above.
         """
         encoded_password = password.encode("utf-8")
         notifier_log.info("Encoded password for SMTP login.")
@@ -98,17 +107,20 @@ class EmailNotifier:
     ) -> None:
         """Send an email notification with optional HTML, inline images, and attachments.
 
-        Args:
-            recipient_email (str): The email address of the recipient.
-            subject (str): The subject of the email.
-            body (str): The plain-text body of the email.
-            attachments (Sequence[str | Path], optional): File paths to attach.
-            retry_count (int, optional): The number of times to retry sending the email in case of failure. Defaults to 3.
-            retry_delay (int, optional): The delay in seconds between retries. Defaults to 5.
-            show_adresses (bool, optional): Whether to show the email addresses in the log. Defaults to False.
-            html (str, optional): The HTML body of the email. Defaults to None.
-            inline_images (Dict[str, bytes | str | Path], optional): Mapping of Content-ID (cid) to image bytes
-                or file paths for embedding in the HTML (e.g., {"logo": img_bytes} referenced as <img src="cid:logo">).
+            Args:
+                recipient_email (str): The email address of the recipient.
+                subject (str): The subject of the email.
+                body (str): The plain-text body of the email.
+                attachments (Sequence[str | Path], optional): File paths to attach.
+                retry_count (int, optional): The number of times to retry sending the email in case of failure. Defaults to 3.
+                retry_delay (int, optional): The delay in seconds between retries. Defaults to 5.
+                show_adresses (bool, optional): Whether to show the email addresses in the log. Defaults to False.
+                html (str, optional): The HTML body of the email. Defaults to None.
+                inline_images (Dict[str, bytes | str | Path], optional): Mapping of Content-ID (cid) to image bytes
+                    or file paths for embedding in the HTML (e.g., {"logo": img_bytes} referenced as <img src="cid:logo">).
+
+            Returns:
+                None: None. Performs the documented operation without returning a value.
         """
         self._validate_email_address(
             address=recipient_email, field_name="recipient_email"

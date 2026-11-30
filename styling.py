@@ -32,7 +32,15 @@ MUTED = colors.HexColor(cfg.THEME["neutral"])
 
 
 def _rgba(hex_color: str, alpha: float) -> str:
-    """Convert '#rrggbb' to a plotly 'rgba(r,g,b,a)' string (used for shaded ranges)."""
+    """Convert '#rrggbb' to a plotly 'rgba(r,g,b,a)' string (used for shaded ranges).
+
+        Args:
+            hex_color (str): Value used to control or describe hex color for this operation.
+            alpha (float): Value used to control or describe alpha for this operation.
+
+        Returns:
+            str: Text result described above.
+    """
     h = hex_color.lstrip("#")
     return f"rgba({int(h[0:2], 16)},{int(h[2:4], 16)},{int(h[4:6], 16)},{alpha})"
 
@@ -85,7 +93,7 @@ STYLES = {
         spaceBefore=2,
         spaceAfter=2,
     ),
-    "toc": ParagraphStyle("toc", parent=_base["BodyText"], fontSize=10, leading=15, textColor=NAVY),
+    "toc": ParagraphStyle("toc", parent=_base["BodyText"], fontSize=8, leading=9.5, textColor=NAVY, spaceAfter=0),
     "meta": ParagraphStyle("meta", parent=_base["BodyText"], fontSize=9, textColor=GREY_DARK, leading=13),
 }
 
@@ -100,24 +108,54 @@ IMG_TOKEN = "@@IMG:%s@@"  # placeholder for chart images, resolved by embed_imag
 
 
 def _attach(flowable: Any, html: Any) -> Any:
-    """Store the HTML rendering (a string, or a function of the row cap for tables) on the flowable and return it."""
+    """Store the HTML rendering (a string, or a function of the row cap for tables) on the flowable and return it.
+
+        Args:
+            flowable (Any): Value used to control or describe flowable for this operation.
+            html (Any): Value used to control or describe html for this operation.
+
+        Returns:
+            Any: Any: Result described above.
+    """
     flowable._html = html
     return flowable
 
 
 def _rl_to_html(text: str) -> str:
-    """Convert reportlab mini-markup (font colour, links with colour attribute) to e-mail HTML."""
+    """Convert reportlab mini-markup (font colour, links with colour attribute) to e-mail HTML.
+
+        Args:
+            text (str): Value used to control or describe text for this operation.
+
+        Returns:
+            str: Text result described above.
+    """
     text = re.sub(r'<font color="([^"]+)">', r'<span style="color:\1">', text).replace("</font>", "</span>")
     return re.sub(r'<a href="([^"]*)" color="([^"]+)">', r'<a href="\1" style="color:\2;text-decoration:none">', text)
 
 
 def _px(points: float) -> int:
-    """Points to CSS pixels."""
+    """Points to CSS pixels.
+
+        Args:
+            points (float): Value used to control or describe points for this operation.
+
+        Returns:
+            int: Integer result described above.
+    """
     return max(1, round(points * 4 / 3))
 
 
 def _numeric_columns(df: pd.DataFrame, skip: Sequence[str] = ()) -> List[int]:
-    """Indices of columns (besides the first) whose values are mostly numeric, i.e. right-aligned."""
+    """Indices of columns (besides the first) whose values are mostly numeric, i.e. right-aligned.
+
+        Args:
+            df (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
+            skip (Sequence[str], optional): Value used to control or describe skip for this operation. Defaults to ().
+
+        Returns:
+            List[int]: List of output flowables or records described above.
+    """
     out: List[int] = []
     for i, col in enumerate(df.columns):
         if i == 0 or col in skip or df.empty:
@@ -137,7 +175,7 @@ HTML_CSS = f"""
 .b td{{background:{cfg.NAVY};color:{cfg.THEME["header_text"]};font-weight:bold;padding:5px 6px}}
 .u{{background:{cfg.POSITIVE_COLOR};color:{cfg.POSITIVE_TEXT}}} .d{{background:{cfg.NEGATIVE_COLOR};color:{cfg.NEGATIVE_TEXT}}}
 a{{color:{cfg.BRAND_COLOR};text-decoration:none}}
-"""
+    """
 
 
 def _html_table(
@@ -149,7 +187,20 @@ def _html_table(
     highlight_rows: Sequence[int],
     max_rows: Optional[int] = None,
 ) -> str:
-    """DataFrame -> compact e-mail HTML table (CSS classes from HTML_CSS) mirroring build_table."""
+    """DataFrame -> compact e-mail HTML table (CSS classes from HTML_CSS) mirroring build_table.
+
+        Args:
+            df (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
+            conf (Dict[str, Any]): Value used to control or describe conf for this operation.
+            col_widths (Optional[Sequence[float]]): Value used to control or describe col widths for this operation.
+            wrap_cols (Sequence[str]): Value used to control or describe wrap cols for this operation.
+            html_cols (Sequence[str]): Value used to control or describe html cols for this operation.
+            highlight_rows (Sequence[int]): Value used to control or describe highlight rows for this operation.
+            max_rows (Optional[int], optional): Value used to control or describe max rows for this operation. Defaults to None.
+
+        Returns:
+            str: Text result described above.
+    """
     numeric = set(_numeric_columns(df, list(wrap_cols) + list(html_cols)))
     total = float(sum(col_widths)) if col_widths else 0.0
     shown = df.head(max_rows or cfg.HTML_MAX_TABLE_ROWS)
@@ -177,7 +228,15 @@ def _html_table(
 
 
 def heading(text: str, subtitle: str = "") -> Table:
-    """Section heading: navy title, optional grey subtitle, accent rule underneath."""
+    """Section heading: navy title, optional grey subtitle, accent rule underneath.
+
+        Args:
+            text (str): Value used to control or describe text for this operation.
+            subtitle (str, optional): Value used to control or describe subtitle for this operation. Defaults to ''.
+
+        Returns:
+            Table: Table: Result described above.
+    """
     cells: List[Any] = [Paragraph(text, STYLES["h2"])]
     if subtitle:
         cells.append(Paragraph(subtitle, STYLES["sub"]))
@@ -203,7 +262,14 @@ def heading(text: str, subtitle: str = "") -> Table:
 
 
 def note(text: str) -> Paragraph:
-    """Small grey text: data sources, footnotes, 'no data' messages."""
+    """Small grey text: data sources, footnotes, 'no data' messages.
+
+        Args:
+            text (str): Value used to control or describe text for this operation.
+
+        Returns:
+            Paragraph: Paragraph: Result described above.
+    """
     return _attach(
         Paragraph(text, STYLES["note"]),
         f'<div style="font-family:{_FONT};font-size:11px;line-height:15px;color:{cfg.THEME["neutral"]};margin:4px 0 16px">{_rl_to_html(text)}</div>',
@@ -211,12 +277,26 @@ def note(text: str) -> Paragraph:
 
 
 def source_note(text: str) -> Paragraph:
-    """Standard 'Source: ...' footnote under a table or chart."""
+    """Standard 'Source: ...' footnote under a table or chart.
+
+        Args:
+            text (str): Value used to control or describe text for this operation.
+
+        Returns:
+            Paragraph: Paragraph: Result described above.
+    """
     return note(f"Source: {text}")
 
 
 def bullets(lines: Sequence[str]) -> List[Paragraph]:
-    """Bullet list of (mini-HTML) strings."""
+    """Bullet list of (mini-HTML) strings.
+
+        Args:
+            lines (Sequence[str]): Value used to control or describe lines for this operation.
+
+        Returns:
+            List[Paragraph]: List of output flowables or records described above.
+    """
     return [
         _attach(
             Paragraph(line, STYLES["bullet"], bulletText="•"),
@@ -238,7 +318,19 @@ def make_table_style(
     padding: float = 3,
     zebra: bool = True,
 ) -> TableStyle:
-    """Clean table: navy header, hairline row separators, light zebra rows, no vertical grid."""
+    """Clean table: navy header, hairline row separators, light zebra rows, no vertical grid.
+
+        Args:
+            header_bg (colors.Color, optional): Value used to control or describe header bg for this operation. Defaults to NAVY.
+            header_font (float, optional): Value used to control or describe header font for this operation. Defaults to 8.
+            body_font (float, optional): Value used to control or describe body font for this operation. Defaults to 7.5.
+            body_align (str, optional): Value used to control or describe body align for this operation. Defaults to 'LEFT'.
+            padding (float, optional): Value used to control or describe padding for this operation. Defaults to 3.
+            zebra (bool, optional): Value used to control or describe zebra for this operation. Defaults to True.
+
+        Returns:
+            TableStyle: TableStyle: Result described above.
+    """
     cmds = [
         ("BACKGROUND", (0, 0), (-1, 0), header_bg),
         ("TEXTCOLOR", (0, 0), (-1, 0), HEADER_TEXT),
@@ -272,7 +364,14 @@ _NUMERIC = re.compile(r"^[+\-−]?[\d.,]+\s*(%|bn|bp)?$")
 
 
 def _fmt(value: Any) -> str:
-    """Cell text: blanks for NaN/None, thousands separators for floats."""
+    """Cell text: blanks for NaN/None, thousands separators for floats.
+
+        Args:
+            value (Any): Value used to control or describe value for this operation.
+
+        Returns:
+            str: Text result described above.
+    """
     if value is None or (isinstance(value, float) and pd.isna(value)):
         return ""
     if isinstance(value, float):
@@ -281,7 +380,14 @@ def _fmt(value: Any) -> str:
 
 
 def _escape(text: str) -> str:
-    """Escape characters that reportlab's mini-HTML would misread."""
+    """Escape characters that reportlab's mini-HTML would misread.
+
+        Args:
+            text (str): Value used to control or describe text for this operation.
+
+        Returns:
+            str: Text result described above.
+    """
     return str(text).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
@@ -295,9 +401,20 @@ def build_table(
 ) -> Table:
     """DataFrame -> Table.
 
-    wrap_cols: wrapping text (escaped). html_cols: wrapping text that already contains markup.
-    highlight_rows: 0-based data-row positions to tint (e.g. energy-relevant releases).
-    Numeric columns are right-aligned automatically.
+        wrap_cols: wrapping text (escaped). html_cols: wrapping text that already contains markup.
+        highlight_rows: 0-based data-row positions to tint (e.g. energy-relevant releases).
+        Numeric columns are right-aligned automatically.
+
+        Args:
+            df (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
+            style (TableStyle, optional): Value used to control or describe style for this operation. Defaults to table_style_econ_releases.
+            col_widths (Optional[Sequence[float]], optional): Value used to control or describe col widths for this operation. Defaults to None.
+            wrap_cols (Sequence[str], optional): Value used to control or describe wrap cols for this operation. Defaults to ().
+            html_cols (Sequence[str], optional): Value used to control or describe html cols for this operation. Defaults to ().
+            highlight_rows (Sequence[int], optional): Value used to control or describe highlight rows for this operation. Defaults to ().
+
+        Returns:
+            Table: Table: Result described above.
     """
     rows: List[List[Any]] = [[str(c) for c in df.columns]]
     for _, row in df.iterrows():
@@ -324,7 +441,14 @@ def build_table(
 
 
 def build_news_table(news: pd.DataFrame) -> Table:
-    """Date | optional topic | source | clickable, wrapping headline."""
+    """Date | optional topic | source | clickable, wrapping headline.
+
+        Args:
+            news (pd.DataFrame): Value used to control or describe news for this operation.
+
+        Returns:
+            Table: Table: Result described above.
+    """
     rows = news.assign(
         Date=news["Published"].dt.strftime("%d.%m. %H:%M"),
         Headline=[
@@ -347,7 +471,15 @@ def build_news_table(news: pd.DataFrame) -> Table:
 
 
 def _html_performance(sections: Dict[str, pd.DataFrame], decimals: int) -> str:
-    """HTML twin of build_performance_table: one navy header per block, green / red change cells."""
+    """HTML twin of build_performance_table: one navy header per block, green / red change cells.
+
+        Args:
+            sections (Dict[str, pd.DataFrame]): Named data sections to combine into the output.
+            decimals (int): Value used to control or describe decimals for this operation.
+
+        Returns:
+            str: Text result described above.
+    """
     out = ['<table role="presentation" class="t s" width="100%" cellspacing="0" cellpadding="0" border="0">']
     heads = ["Ticker", "Price", "1D %", "7D %", "30D %", "YtD %"]
     for title, perf in sections.items():
@@ -372,7 +504,15 @@ def _html_performance(sections: Dict[str, pd.DataFrame], decimals: int) -> str:
 
 
 def build_performance_table(sections: Dict[str, pd.DataFrame], decimals: int = cfg.PERFORMANCE_ROUND) -> Table:
-    """Stacked performance blocks with a navy header row per block; changes are green/red."""
+    """Stacked performance blocks with a navy header row per block; changes are green/red.
+
+        Args:
+            sections (Dict[str, pd.DataFrame]): Named data sections to combine into the output.
+            decimals (int, optional): Value used to control or describe decimals for this operation. Defaults to cfg.PERFORMANCE_ROUND.
+
+        Returns:
+            Table: Table: Result described above.
+    """
     headers = ["Ticker", "Price", "1D %", "7D %", "30D %", "YtD %"]
     rows: List[List[str]] = []
     header_rows: List[int] = []
@@ -422,7 +562,14 @@ def build_performance_table(sections: Dict[str, pd.DataFrame], decimals: int = c
 
 
 def kpi_tiles(tiles: Sequence[Dict[str, Any]]) -> Table:
-    """Row of headline tiles. Each tile: label, value (str), change (float %, optional), caption."""
+    """Row of headline tiles. Each tile: label, value (str), change (float %, optional), caption.
+
+        Args:
+            tiles (Sequence[Dict[str, Any]]): Value used to control or describe tiles for this operation.
+
+        Returns:
+            Table: Table: Result described above.
+    """
     cells = []
     for t in tiles:
         chg = t.get("change")
@@ -492,7 +639,15 @@ def kpi_tiles(tiles: Sequence[Dict[str, Any]]) -> Table:
 # Charts (plotly)
 # ----------------------------------------------------------------------------
 def style_figure(fig: go.Figure, legend_top: bool = True) -> go.Figure:
-    """Apply the newsletter look: white, horizontal hairline grid, no frame, Helvetica."""
+    """Apply the newsletter look: white, horizontal hairline grid, no frame, Helvetica.
+
+        Args:
+            fig (go.Figure): Value used to control or describe fig for this operation.
+            legend_top (bool, optional): Value used to control or describe legend top for this operation. Defaults to True.
+
+        Returns:
+            go.Figure: go.Figure: Result described above.
+    """
     fig.update_layout(
         plot_bgcolor=cfg.THEME["paper"],
         paper_bgcolor=cfg.THEME["paper"],
@@ -518,7 +673,15 @@ def style_figure(fig: go.Figure, legend_top: bool = True) -> go.Figure:
 
 
 def add_end_labels(fig: go.Figure, fmt: str = "{:,.1f}") -> go.Figure:
-    """Label the last point of every line (less clutter than labelling every point)."""
+    """Label the last point of every line (less clutter than labelling every point).
+
+        Args:
+            fig (go.Figure): Value used to control or describe fig for this operation.
+            fmt (str, optional): Value used to control or describe fmt for this operation. Defaults to '{:,.1f}'.
+
+        Returns:
+            go.Figure: go.Figure: Result described above.
+    """
     for trace in fig.data:
         if trace.y is not None and len(trace.y):
             fig.add_annotation(
@@ -544,7 +707,22 @@ def line_chart(
     end_labels: bool = True,
     title_y: Optional[str] = None,
 ) -> go.Figure:
-    """Styled multi-series line chart; optional point labels and last-value labels."""
+    """Styled multi-series line chart; optional point labels and last-value labels.
+
+        Args:
+            df (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
+            x (str): Value used to control or describe x for this operation.
+            y (str): Value used to control or describe y for this operation.
+            color (str): Value used to control or describe color for this operation.
+            color_map (Optional[Dict[str, str]], optional): Value used to control or describe color map for this operation. Defaults to None.
+            labels (bool, optional): Value used to control or describe labels for this operation. Defaults to False.
+            markers (bool, optional): Value used to control or describe markers for this operation. Defaults to False.
+            end_labels (bool, optional): Value used to control or describe end labels for this operation. Defaults to True.
+            title_y (Optional[str], optional): Value used to control or describe title y for this operation. Defaults to None.
+
+        Returns:
+            go.Figure: go.Figure: Result described above.
+    """
     fig = px.line(
         df,
         x=x,
@@ -574,7 +752,21 @@ def bar_chart(
     labels: bool = True,
     title_y: Optional[str] = None,
 ) -> go.Figure:
-    """Styled bar chart (grouped or stacked), optionally with value labels."""
+    """Styled bar chart (grouped or stacked), optionally with value labels.
+
+        Args:
+            df (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
+            x (str): Value used to control or describe x for this operation.
+            y (str): Value used to control or describe y for this operation.
+            color (str): Value used to control or describe color for this operation.
+            color_map (Optional[Dict[str, str]], optional): Value used to control or describe color map for this operation. Defaults to None.
+            barmode (str, optional): Value used to control or describe barmode for this operation. Defaults to 'group'.
+            labels (bool, optional): Value used to control or describe labels for this operation. Defaults to True.
+            title_y (Optional[str], optional): Value used to control or describe title y for this operation. Defaults to None.
+
+        Returns:
+            go.Figure: go.Figure: Result described above.
+    """
     fig = px.bar(
         df,
         x=x,
@@ -592,7 +784,16 @@ def bar_chart(
 
 
 def panel_chart(df: pd.DataFrame, colors_: Optional[Sequence[str]] = None, fmt: str = "{:,.1f}") -> go.Figure:
-    """One stacked panel per column of a wide frame (shared x axis), with a zero line and end labels."""
+    """One stacked panel per column of a wide frame (shared x axis), with a zero line and end labels.
+
+        Args:
+            df (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
+            colors_ (Optional[Sequence[str]], optional): Value used to control or describe colors  for this operation. Defaults to None.
+            fmt (str, optional): Value used to control or describe fmt for this operation. Defaults to '{:,.1f}'.
+
+        Returns:
+            go.Figure: go.Figure: Result described above.
+    """
     from plotly.subplots import make_subplots
 
     cols = list(df.columns)
@@ -633,7 +834,16 @@ def panel_chart(df: pd.DataFrame, colors_: Optional[Sequence[str]] = None, fmt: 
 
 
 def band_chart(band: pd.DataFrame, unit: str, current_label: str = "Current year") -> go.Figure:
-    """Current year vs the min/max range and average of previous years, by ISO week."""
+    """Current year vs the min/max range and average of previous years, by ISO week.
+
+        Args:
+            band (pd.DataFrame): Value used to control or describe band for this operation.
+            unit (str): Value used to control or describe unit for this operation.
+            current_label (str, optional): Value used to control or describe current label for this operation. Defaults to 'Current year'.
+
+        Returns:
+            go.Figure: go.Figure: Result described above.
+    """
     fig = go.Figure()
     fig.add_trace(
         go.Scatter(x=band["Week"], y=band["Max"], mode="lines", line=dict(width=0), showlegend=False, hoverinfo="skip")
@@ -679,7 +889,14 @@ def band_chart(band: pd.DataFrame, unit: str, current_label: str = "Current year
 
 
 def heatmap_chart(matrix: pd.DataFrame) -> go.Figure:
-    """Annotated correlation heatmap (-1 to +1) on a diverging navy / magenta scale."""
+    """Annotated correlation heatmap (-1 to +1) on a diverging navy / magenta scale.
+
+        Args:
+            matrix (pd.DataFrame): Value used to control or describe matrix for this operation.
+
+        Returns:
+            go.Figure: go.Figure: Result described above.
+    """
     fig = px.imshow(
         matrix.round(2),
         text_auto=".2f",
@@ -703,7 +920,15 @@ def heatmap_chart(matrix: pd.DataFrame) -> go.Figure:
 
 
 def multi_panel_chart(panels: Sequence[Dict[str, Any]], fmt: str = "{:,.1f}") -> go.Figure:
-    """Stacked panels sharing the x axis. Each panel: {"title", "df" (wide, index = x), "kind": "line"|"bar", "colors"}."""
+    """Stacked panels sharing the x axis. Each panel: {"title", "df" (wide, index = x), "kind": "line"|"bar", "colors"}.
+
+        Args:
+            panels (Sequence[Dict[str, Any]]): Ordered chart panels, each containing a title and plotted data frame.
+            fmt (str, optional): Value used to control or describe fmt for this operation. Defaults to '{:,.1f}'.
+
+        Returns:
+            go.Figure: go.Figure: Result described above.
+    """
     from plotly.subplots import make_subplots
 
     fig = make_subplots(
@@ -759,7 +984,16 @@ def multi_panel_chart(panels: Sequence[Dict[str, Any]], fmt: str = "{:,.1f}") ->
 
 
 def save_figure(fig: go.Figure, filename: str, height: Optional[int] = None) -> Optional[Path]:
-    """Export a figure as PNG into the graphs folder. Returns None if export is unavailable."""
+    """Export a figure as PNG into the graphs folder. Returns None if export is unavailable.
+
+        Args:
+            fig (go.Figure): Value used to control or describe fig for this operation.
+            filename (str): Value used to control or describe filename for this operation.
+            height (Optional[int], optional): Value used to control or describe height for this operation. Defaults to None.
+
+        Returns:
+            Optional[Path]: Optional[Path]: Result described above.
+    """
     path = cfg.GRAPH_DIR / filename
     try:
         fig.write_image(str(path), width=cfg.CHART_WIDTH, height=height or cfg.CHART_HEIGHT, scale=cfg.CHART_SCALE)
@@ -770,7 +1004,14 @@ def save_figure(fig: go.Figure, filename: str, height: Optional[int] = None) -> 
 
 
 def chart_image(path: Optional[Path]) -> Optional[Image]:
-    """PNG -> reportlab Image scaled to the content width (aspect ratio kept)."""
+    """PNG -> reportlab Image scaled to the content width (aspect ratio kept).
+
+        Args:
+            path (Optional[Path]): Filesystem path to the input or output file.
+
+        Returns:
+            Optional[Image]: Optional[Image]: Result described above.
+    """
     if path is None or not Path(path).exists():
         return None
     img = Image(str(path))
@@ -787,8 +1028,19 @@ def chart_image(path: Optional[Path]) -> Optional[Image]:
 # Page layout
 # ----------------------------------------------------------------------------
 def cover_page(calendar_week: int, year: int, period: str, report_date: str, contents: Sequence[str] = ()) -> List:
-    """Flowables below the cover band: meta data and the contents list."""
-    story: List = [Spacer(1, COVER_BAND_HEIGHT - 0.9 * inch + 0.4 * inch)]
+    """Flowables below the cover band: meta data and the contents list.
+
+        Args:
+            calendar_week (int): Value used to control or describe calendar week for this operation.
+            year (int): Value used to control or describe year for this operation.
+            period (str): Delivery or aggregation period for the requested futures contract.
+            report_date (str): Value used to control or describe report date for this operation.
+            contents (Sequence[str], optional): Ordered section titles shown in the report contents list. Defaults to ().
+
+        Returns:
+            List: List of output flowables or records described above.
+    """
+    story: List = [Spacer(1, COVER_BAND_HEIGHT - 0.9 * inch + 0.1 * inch)]
     story.append(
         Paragraph(
             f"Report date: {report_date} &nbsp;|&nbsp; Author: {cfg.REPORT_AUTHOR} "
@@ -797,21 +1049,42 @@ def cover_page(calendar_week: int, year: int, period: str, report_date: str, con
         )
     )
     if contents:
-        story += [Spacer(1, 0.35 * inch), heading("In this issue")]
+        story += [Spacer(1, 0.12 * inch), heading("In this issue")]
         items = [
             Paragraph(f'<font color="{cfg.BRAND_COLOR}"><b>{i:02d}</b></font> &nbsp; {c}', STYLES["toc"])
             for i, c in enumerate(contents, start=1)
         ]
-        half = (len(items) + 1) // 2
-        left, right = items[:half], items[half:] + [""] * (2 * half - len(items))
-        toc = Table(list(zip(left, right)), colWidths=[CONTENT_WIDTH / 2] * 2)
-        toc.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0)]))
+        columns = 3 if len(items) > 24 else 2
+        chunk_size = (len(items) + columns - 1) // columns
+        chunks = [items[i * chunk_size : (i + 1) * chunk_size] for i in range(columns)]
+        rows = list(zip(*[chunk + [""] * (chunk_size - len(chunk)) for chunk in chunks]))
+        toc = Table(rows, colWidths=[CONTENT_WIDTH / columns] * columns)
+        toc.setStyle(
+            TableStyle(
+                [
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 5),
+                    ("TOPPADDING", (0, 0), (-1, -1), 1),
+                    ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
+                ]
+            )
+        )
         story.append(toc)
     return story
 
 
 def _draw_cover(canvas: Canvas, doc: BaseDocTemplate, cw: str) -> None:
-    """Navy cover band with title, week and logo."""
+    """Navy cover band with title, week and logo.
+
+        Args:
+            canvas (Canvas): Value used to control or describe canvas for this operation.
+            doc (BaseDocTemplate): Value used to control or describe doc for this operation.
+            cw (str): Value used to control or describe cw for this operation.
+
+        Returns:
+            None: None. Performs the documented operation without returning a value.
+    """
     canvas.setFillColor(NAVY)
     canvas.rect(0, PAGE_HEIGHT - COVER_BAND_HEIGHT, PAGE_WIDTH, COVER_BAND_HEIGHT, stroke=0, fill=1)
     canvas.setFillColor(BRAND)
@@ -836,24 +1109,55 @@ def _draw_cover(canvas: Canvas, doc: BaseDocTemplate, cw: str) -> None:
 
 
 def make_page_decorators(cw_label: str) -> Tuple[Any, Any]:
-    """Return (first_page, later_pages) callbacks bound to the issue label (date / calendar week)."""
+    """Return (first_page, later_pages) callbacks bound to the issue label (date / calendar week).
+
+        Args:
+            cw_label (str): Value used to control or describe cw label for this operation.
+
+        Returns:
+            Tuple[Any, Any]: Tuple of results described above.
+    """
 
     def footer(canvas: Canvas, doc: BaseDocTemplate) -> None:
-        """Disclaimer and page number."""
+        """Disclaimer and page number.
+
+            Args:
+                canvas (Canvas): Value used to control or describe canvas for this operation.
+                doc (BaseDocTemplate): Value used to control or describe doc for this operation.
+
+            Returns:
+                None: None. Performs the documented operation without returning a value.
+        """
         canvas.setFont("Helvetica", 6.5)
         canvas.setFillColor(MUTED)
         canvas.drawString(MARGIN, 0.5 * inch, cfg.REPORT_DISCLAIMER)
         canvas.drawRightString(PAGE_WIDTH - MARGIN, 0.5 * inch, f"{doc.page}")
 
     def first(canvas: Canvas, doc: BaseDocTemplate) -> None:
-        """Cover page: band, title and footer."""
+        """Cover page: band, title and footer.
+
+            Args:
+                canvas (Canvas): Value used to control or describe canvas for this operation.
+                doc (BaseDocTemplate): Value used to control or describe doc for this operation.
+
+            Returns:
+                None: None. Performs the documented operation without returning a value.
+        """
         canvas.saveState()
         _draw_cover(canvas, doc, cw_label)
         footer(canvas, doc)
         canvas.restoreState()
 
     def later(canvas: Canvas, doc: BaseDocTemplate) -> None:
-        """Running header and footer for all following pages."""
+        """Running header and footer for all following pages.
+
+            Args:
+                canvas (Canvas): Value used to control or describe canvas for this operation.
+                doc (BaseDocTemplate): Value used to control or describe doc for this operation.
+
+            Returns:
+                None: None. Performs the documented operation without returning a value.
+        """
         canvas.saveState()
         canvas.setFont("Helvetica-Bold", 8)
         canvas.setFillColor(NAVY)
@@ -876,7 +1180,14 @@ def make_page_decorators(cw_label: str) -> Tuple[Any, Any]:
 def flowables_to_html(flowables: Sequence[Any], max_rows: Optional[int] = None) -> str:
     """Render a list of flowables (as returned by the section builders) to e-mail HTML.
 
-    Flowables without an `_html` twin (page breaks etc.) are ignored; spacers become empty blocks.
+        Flowables without an `_html` twin (page breaks etc.) are ignored; spacers become empty blocks.
+
+        Args:
+            flowables (Sequence[Any]): Value used to control or describe flowables for this operation.
+            max_rows (Optional[int], optional): Value used to control or describe max rows for this operation. Defaults to None.
+
+        Returns:
+            str: Text result described above.
     """
     parts: List[str] = []
     for f in flowables:
@@ -900,7 +1211,17 @@ def html_report(
 ) -> str:
     """Complete e-mail HTML: header band, contents (anchor links), all sections, disclaimer footer.
 
-    Images are still placeholders at this point; run embed_images() on the result.
+        Images are still placeholders at this point; run embed_images() on the result.
+
+        Args:
+            sections (Sequence[Tuple[str, Sequence[Any]]]): Named data sections to combine into the output.
+            cw_label (str): Value used to control or describe cw label for this operation.
+            report_date (str): Value used to control or describe report date for this operation.
+            preheader (str, optional): Value used to control or describe preheader for this operation. Defaults to ''.
+            max_rows (Optional[int], optional): Value used to control or describe max rows for this operation. Defaults to None.
+
+        Returns:
+            str: Text result described above.
     """
     toc_items = [
         f'<td valign="top" width="50%" style="padding:3px 0;font-size:14px"><span style="color:{cfg.BRAND_COLOR};font-weight:bold">'
@@ -938,18 +1259,33 @@ def html_report(
 def embed_images(html: str, mode: str = "data", max_width: int = 1100) -> Tuple[str, Dict[str, bytes]]:
     """Resolve the chart-image placeholders.
 
-    mode="data": images become base64 data URIs (one self-contained file; fine for browsers, Apple Mail,
-                 Thunderbird, Outlook desktop; Gmail web and Outlook.com block data URIs).
-    mode="cid":  images become cid: references; the returned dict {cid: PNG bytes} must be attached as
-                 inline (multipart/related) parts. This is the most compatible way to e-mail HTML.
-    Images are down-scaled to `max_width` pixels to keep the message small.
+        mode="data": images become base64 data URIs (one self-contained file; fine for browsers, Apple Mail,
+                     Thunderbird, Outlook desktop; Gmail web and Outlook.com block data URIs).
+        mode="cid":  images become cid: references; the returned dict {cid: PNG bytes} must be attached as
+                     inline (multipart/related) parts. This is the most compatible way to e-mail HTML.
+        Images are down-scaled to `max_width` pixels to keep the message small.
+
+        Args:
+            html (str): Value used to control or describe html for this operation.
+            mode (str, optional): Value used to control or describe mode for this operation. Defaults to 'data'.
+            max_width (int, optional): Value used to control or describe max width for this operation. Defaults to 1100.
+
+        Returns:
+            Tuple[str, Dict[str, bytes]]: Tuple of results described above.
     """
     from PIL import Image as PILImage
 
     images: Dict[str, bytes] = {}
 
     def png_bytes(path: str) -> bytes:
-        """Load, shrink and optimise a chart PNG."""
+        """Load, shrink and optimise a chart PNG.
+
+            Args:
+                path (str): Filesystem path to the input or output file.
+
+            Returns:
+                bytes: bytes: Result described above.
+        """
         im = PILImage.open(path)
         if im.width > max_width:
             im = im.resize((max_width, round(im.height * max_width / im.width)), PILImage.LANCZOS)
@@ -958,7 +1294,14 @@ def embed_images(html: str, mode: str = "data", max_width: int = 1100) -> Tuple[
         return buf.getvalue()
 
     def repl(match: "re.Match[str]") -> str:
-        """Replace one placeholder."""
+        """Replace one placeholder.
+
+            Args:
+                match ('re.Match[str]'): Value used to control or describe match for this operation.
+
+            Returns:
+                str: Text result described above.
+        """
         path = match.group(1)
         data = png_bytes(path)
         if mode == "cid":

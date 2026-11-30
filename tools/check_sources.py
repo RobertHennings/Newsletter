@@ -30,6 +30,7 @@ WEATHER = dl.WeatherDataLoader.from_config(cfg)
 GAS = dl.GasStorageLoader.from_config(cfg)
 ENTSOE = dl.EntsoeLoader.from_config(cfg)
 EQ = dl.EnergyQuantifiedLoader.from_config(cfg)
+REBASE = dl.RebaseEnergyLoader.from_config(cfg)
 SOME = {"Brent": "BZ=F", "WTI": "CL=F"}
 
 # name -> callable returning a DataFrame / Series / tuple. ADD ONE LINE HERE FOR EVERY NEW SOURCE.
@@ -38,6 +39,7 @@ CHECKS: Dict[str, Callable[[], object]] = {
     "market: futures curve (Yahoo NYMEX)": lambda: MARKET.get_commodity_futures_curve("NG", "HH"),
     "market: energy spreads": lambda: MARKET.get_energy_spreads(30),
     "market: risk table": lambda: MARKET.get_market_risk_table(SOME),
+    "market: factor ETF history": lambda: MARKET.get_factor_olympics(),
     "macro: economic calendar (TradingView)": lambda: MACRO.get_economic_calendar(pd.Timestamp.now().normalize()),
     "macro: ECB yield curve": lambda: MACRO.get_ecb_yield_curve()[0],
     "macro: Euribor": lambda: MACRO.get_euribor_rates(),
@@ -76,6 +78,10 @@ CHECKS: Dict[str, Callable[[], object]] = {
     "ENTSO-E wind / solar forecast (key)": lambda: ENTSOE.get_wind_solar_forecast(),
     "Energy Quantified forecasts (key)": lambda: EQ.get_forecast_table(),
     "Energy Quantified front month (key)": lambda: EQ.get_front_month(),
+    "Energy Quantified EPEX spot history (key)": lambda: EQ.get_epex_spot_history(),
+    "Energy Quantified EEX Base forward curve (key)": lambda: EQ.get_forward_curve(cfg.EQ_EEX_OHLC_CURVES["EEX DE Base"]),
+    "Energy Quantified EEX Peak forward curve (key)": lambda: EQ.get_forward_curve(cfg.EQ_EEX_OHLC_CURVES["EEX DE Peak"]),
+    "Rebase Grid German power (key/open access)": lambda: REBASE.get_german_power(),
     "news: FinNews library": lambda: NEWS.get_finnews_news(),
 }
 
@@ -95,6 +101,7 @@ def size_of(obj: object) -> str:
 
 def main(filters: List[str]) -> int:
     """Run all (or the filtered) checks, print a table, return the number of failures."""
+    dl.load_env_file(str(Path(__file__).resolve().parent.parent / ".env"))
     failures = 0
     rows: List[Tuple[str, str, str, float]] = []
     for name, fn in CHECKS.items():

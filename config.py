@@ -50,13 +50,18 @@ ENABLED_SECTIONS = [
     "entsoe_accuracy",
     "entsoe_flows",
     "entsoe_imbalance",
+    "rebase_grid",
     "entsoe_outages",
     "eq_forecasts",
     "eq_accuracy",
     "eq_futures",
+    "epex_spot",
+    "eex_settlements",
+    "power_benchmarks",
     "energy_news",
     "economic_calendar",
     "performance",
+    "factor_olympics",
     "yield_curve",
     "bund_futures",
     "eurex_events",
@@ -501,6 +506,17 @@ POWER_GENERATION_GROUPS = {  # display group -> Energy-Charts production types
 
 # --- Energy analytics -------------------------------------------------------
 ANALYTICS_HISTORY_DAYS = 800  # Yahoo history used for volatility and range statistics
+FACTOR_HISTORY_DAYS = 1900
+FACTOR_TICKERS = {
+    "Small cap": "IWM",
+    "Large cap": "IVV",
+    "Momentum": "MTUM",
+    "Value": "VLUE",
+    "Quality": "QUAL",
+    "Low volatility": "USMV",
+    "Profitability": "SPHQ",
+    "Broad market (benchmark)": "SPY",
+}
 VOL_WINDOW = 20  # trading days for realised volatility
 CORRELATION_DAYS = 90
 CORRELATION_TICKERS = {
@@ -570,6 +586,15 @@ GAS_STORAGE_REGIONS = {
 GAS_STORAGE_PLOT_REGIONS = ["EU", "Germany"]  # seasonal band charts
 ENTSOE_HOME_ZONE = "DE-LU"
 ENTSOE_PRICE_ZONES = ["DE-LU", "FR", "NL", "BE", "AT", "PL", "DK1", "CZ"]
+REBASE_ENTITY = "DE-LU"
+REBASE_PROVIDER = "entsoe"
+REBASE_HISTORY_DAYS = 3
+REBASE_SERIES = {
+    "Day-ahead price": "price.day_ahead.day_ahead_auction_price",
+    "Load": "consumption.realised_load.total_load",
+    "Wind onshore": "production.realised_output.actual_generation_per_type.wind_onshore",
+    "Solar": "production.realised_output.actual_generation_per_type.solar",
+}
 LNG_REGIONS = {
     "EU": "eu",
     "Germany": "DE",
@@ -610,9 +635,15 @@ EQ_FORECAST_CURVES = {
 EQ_FORECAST_TAG = (
     "ec"  # weather model of the day-ahead accuracy check (ec = ECMWF, gfs = NOAA)
 )
-EQ_OHLC_CURVES = {  # first entry also drives the forward-curve table
+EQ_SPOT_SEARCH = "DE Price Spot EUR/MWh EPEX"
+EQ_SPOT_HISTORY_DAYS = 90
+EQ_SPOT_FREQUENCY = "PT1H"
+EQ_POWER_BENCHMARK_DAYS = 365
+EQ_EEX_OHLC_CURVES = {
     "EEX DE Base": "DE Futures Power Base EUR/MWh EEX OHLC",
     "EEX DE Peak": "DE Futures Power Peak EUR/MWh EEX OHLC",
+}
+EQ_OHLC_CURVES = {  # gas / carbon curves
     "TTF gas": "ttf futures natural gas ohlc",
     "EUA carbon": "eua futures carbon ohlc",
 }
