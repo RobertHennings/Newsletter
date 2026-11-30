@@ -1,6 +1,9 @@
 __pycache__/
 *.pyc
 .venv/
+Report_Archive/*
+!Report_Archive/
+!Report_Archive/*.pdf
 Graphs_Logos/
 *.log
 .env

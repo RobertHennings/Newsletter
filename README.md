@@ -10,8 +10,10 @@ python Newsletter.py --send     # additionally send the e-mail (or set SEND_EMAI
 
 ## What you get per run (folder `Report_Archive/`)
 
+GitHub Actions commits generated PDF reports to `Report_Archive/` in the repository. HTML and EML files remain available only in the workflow artifact.
+
 | File | Use |
-|---|---|
+| --- | --- |
 | `Newsletter_CWxx_YYYY.pdf` | Printable report (A4, cover page, running header/footer) |
 | `Newsletter_CWxx_YYYY.html` | Self-contained HTML (charts embedded as data URIs). Open in a browser, paste into Outlook / Apple Mail / Thunderbird. |
 | `Newsletter_CWxx_YYYY.eml` | Ready-to-open e-mail draft: HTML body with inline charts (cid), PDF attached. Double-click, check, send. |
@@ -21,7 +23,7 @@ See [docs/EMAIL.md](docs/EMAIL.md) for the e-mail details (which variant to use 
 ## Project layout
 
 | File | Responsibility | Depends on |
-|---|---|---|
+| --- | --- | --- |
 | `config.py` | **All settings and main variables**: sections on/off, tickers, feeds, URLs, colours, e-mail | nothing |
 | `data_loading.py` | **Standalone loader classes** (market, macro, power, weather, US fundamentals, gas storage, ENTSO-E, Energy Quantified) | pandas, numpy, requests, yfinance only (Energy Quantified: its own library, imported on use) |
 | `news_rss_feed_client.py` | `NewsFeedClient`: every RSS / news source | `data_loading.BaseLoader`, feedparser |
