@@ -875,41 +875,48 @@ def section_positioning(win: Window) -> List:
         else:
             summary_rows = []
             markets = esma["Market"].drop_duplicates().tolist()
-            nrows = len(markets)
-            fig = make_subplots(
-                rows=nrows, cols=1, shared_xaxes=True, vertical_spacing=min(0.025, 0.25 / max(1, nrows)),
-                subplot_titles=markets,
-            )
-            for row_no, market in enumerate(markets, start=1):
-                g = esma[esma["Market"] == market].sort_values("Date")
-                latest = g.iloc[-1]
-                q20, q80 = g["Financial Net % OI"].quantile([0.20, 0.80])
-                pctile = (g["Financial Net % OI"] <= latest["Financial Net % OI"]).mean() * 100
-                prior = g[g["Date"] < latest["Date"]]
-                week_change = latest["Financial Net % OI"] - prior.iloc[-1]["Financial Net % OI"] if not prior.empty else np.nan
-                summary_rows.append({
-                    "Contract": latest["Contract"], "MIC": latest["MIC"], "As of": latest["Date"].strftime("%d %b %Y"),
-                    "Fin. net % OI": latest["Financial Net % OI"], "w/w pp": week_change,
-                    "20th pct. % OI": q20, "80th pct. % OI": q80, "History pctile": pctile,
-                    "Commercial net % OI": latest["Commercial Net % OI"],
-                })
-                x = [g["Date"].iloc[0], g["Date"].iloc[-1]]
-                fig.add_trace(go.Scatter(x=x, y=[q20, q20], mode="lines", line={"color": "#9aa6b2", "dash": "dot", "width": 1},
-                                         name="20th historic percentile", showlegend=row_no == 1, hoverinfo="skip"), row=row_no, col=1)
-                fig.add_trace(go.Scatter(x=x, y=[q80, q80], mode="lines", line={"color": "#9aa6b2", "dash": "dot", "width": 1},
-                                         name="80th historic percentile", showlegend=row_no == 1, hoverinfo="skip"), row=row_no, col=1)
-                fig.add_trace(go.Scatter(x=g["Date"], y=g["Financial Net % OI"], mode="lines",
-                                         line={"color": cfg.NAVY, "width": 1.8}, name="Financial net % OI",
-                                         showlegend=row_no == 1), row=row_no, col=1)
-                fig.add_trace(go.Scatter(x=[latest["Date"]], y=[latest["Financial Net % OI"]], mode="markers",
-                                         marker={"color": cfg.TEAL, "size": 7}, name="Latest",
-                                         showlegend=row_no == 1), row=row_no, col=1)
-                fig.update_yaxes(title_text="% OI", row=row_no, col=1, zeroline=True)
-            fig.update_layout(
-                height=max(430, 175 * nrows), template="plotly_white", margin={"t": 55, "b": 35, "l": 65, "r": 20},
-                title="Financial non-risk-reducing net positions; dotted lines show 20th / 80th percentiles of available history",
-                legend={"orientation": "h", "y": 1.02, "x": 0},
-            )
+            chart_flowables = []
+            contracts_per_chart = 3
+            market_chunks = [markets[i:i + contracts_per_chart] for i in range(0, len(markets), contracts_per_chart)]
+            for chunk_no, chunk in enumerate(market_chunks, start=1):
+                fig = make_subplots(
+                    rows=len(chunk), cols=1, shared_xaxes=True, vertical_spacing=0.08,
+                    subplot_titles=chunk,
+                )
+                for row_no, market in enumerate(chunk, start=1):
+                    g = esma[esma["Market"] == market].sort_values("Date")
+                    latest = g.iloc[-1]
+                    q20, q80 = g["Financial Net % OI"].quantile([0.20, 0.80])
+                    pctile = (g["Financial Net % OI"] <= latest["Financial Net % OI"]).mean() * 100
+                    prior = g[g["Date"] < latest["Date"]]
+                    week_change = latest["Financial Net % OI"] - prior.iloc[-1]["Financial Net % OI"] if not prior.empty else np.nan
+                    summary_rows.append({
+                        "Contract": latest["Contract"], "MIC": latest["MIC"], "As of": latest["Date"].strftime("%d %b %Y"),
+                        "Fin. net % OI": latest["Financial Net % OI"], "w/w pp": week_change,
+                        "20th pct. % OI": q20, "80th pct. % OI": q80, "History pctile": pctile,
+                        "Commercial net % OI": latest["Commercial Net % OI"],
+                    })
+                    x = [g["Date"].iloc[0], g["Date"].iloc[-1]]
+                    fig.add_trace(go.Scatter(x=x, y=[q20, q20], mode="lines", line={"color": "#9aa6b2", "dash": "dot", "width": 1},
+                                             name="20th historic percentile", showlegend=row_no == 1, hoverinfo="skip"), row=row_no, col=1)
+                    fig.add_trace(go.Scatter(x=x, y=[q80, q80], mode="lines", line={"color": "#9aa6b2", "dash": "dot", "width": 1},
+                                             name="80th historic percentile", showlegend=row_no == 1, hoverinfo="skip"), row=row_no, col=1)
+                    fig.add_trace(go.Scatter(x=g["Date"], y=g["Financial Net % OI"], mode="lines",
+                                             line={"color": cfg.NAVY, "width": 1.8}, name="Financial net % OI",
+                                             showlegend=row_no == 1), row=row_no, col=1)
+                    fig.add_trace(go.Scatter(x=[latest["Date"]], y=[latest["Financial Net % OI"]], mode="markers",
+                                             marker={"color": cfg.TEAL, "size": 7}, name="Latest",
+                                             showlegend=row_no == 1), row=row_no, col=1)
+                    fig.update_yaxes(title_text="% OI", row=row_no, col=1, zeroline=True)
+                chart_height = 150 + 145 * len(chunk)
+                fig.update_layout(
+                    height=chart_height, template="plotly_white", margin={"t": 75, "b": 35, "l": 65, "r": 20},
+                    title=f"EEX positioning history · contracts {chunk_no}/{len(market_chunks)} · 20th / 80th percentiles",
+                    legend={"orientation": "h", "y": 1.06, "x": 0},
+                )
+                chart_flowables += _chart_or_note(
+                    fig, f"ESMAEnergyCOT_{chunk_no:02d}.png", height=chart_height
+                )
             summary = pd.DataFrame(summary_rows)
             shown_esma = _fmt_cols(summary, {
                 "Fin. net % OI": "{:+.1f}%", "w/w pp": "{:+.1f}",
@@ -919,7 +926,7 @@ def section_positioning(win: Window) -> List:
             out += [
                 st.heading("European Energy Positioning (ESMA)", "Current financial positioning against each contract's historical range"),
                 st.build_table(shown_esma, st.table_style_eurex_events, col_widths=_equal_widths(shown_esma, 150)),
-                *_chart_or_note(fig, "ESMAEnergyCOT.png", height=max(430, 175 * nrows)),
+                *chart_flowables,
                 st.note("Net positions are financial long minus short as a percentage of open interest, using the ESMA ‘Other’ (non-risk-reducing) classification. Dotted benchmarks are each contract's 20th and 80th percentiles over the requested history window (up to three years; the ESMA feed may have less history for some contracts). ESMA reports cover eligible published contracts; positioning is context, not a directional signal."),
                 st.source_note("ESMA Commodity Derivatives Weekly Position Reporting System (MiFID II Article 58); weekly positions are published Thursday and usually refer to the prior week."),
             ]
