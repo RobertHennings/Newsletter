@@ -791,7 +791,7 @@ class MacroDataLoader(BaseLoader):
     }
     ECB_CURVE_MATURITIES = ["3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "15Y", "20Y", "30Y"]
     ECB_YIELD_CURVE_URL = "https://data-api.ecb.europa.eu/service/data/YC/B.U2.EUR.4F.G_N_A.SV_C_YM"
-    ECB_CISS_URL = "https://data-api.ecb.europa.eu/service/data/CISS/CISS.D.U2.Z0Z.4F.EC.SS_CIN.IDX"
+    ECB_CISS_URL = "https://data-api.ecb.europa.eu/service/data/CISS/D.U2.Z0Z.4F.EC.SS_CIN.IDX"
     ECB_CISS_FALLBACK_URL = "https://api.db.nomics.world/v22/series/ECB/CISS/D.U2.Z0Z.4F.EC.SS_CIN.IDX"
     ECONOMIC_CALENDAR_URL = "https://economic-calendar.tradingview.com/events"
     EUREX_DELIVERABLE_BONDS_URL = "https://www.eurex.com/resource/blob/2845860/f4985c36fead0455ec7e29334d7279c1/data/deliverable-bonds-and-conversion-factors.csv"
@@ -1771,9 +1771,9 @@ class EnergyFundamentalsLoader(BaseLoader):
         raw = raw[contract_text.str.contains("|".join(energy_terms), regex=True, na=False)].copy()
         mic = raw.get("trading_venue_mic", pd.Series("", index=raw.index)).fillna("").astype(str).str.upper()
         venue = raw.get("trading_venue", pd.Series("", index=raw.index)).fillna("").astype(str).str.upper()
-        # XEEE is the MIC for the European Energy Exchange. Include every energy
-        # contract reported by that venue, independent of the delivery country.
-        eex = mic.eq("XEEE") | venue.str.contains("EUROPEAN ENERGY EXCHANGE", regex=False)
+        # XEER is the EEX regulated-market segment; older filings may use its
+        # predecessor MIC XEEE. Include every delivery-country contract there.
+        eex = mic.isin({"XEER", "XEEE"})
         raw = raw[eex].copy()
         if raw.empty:
             return pd.DataFrame(columns=columns)
@@ -1782,13 +1782,38 @@ class EnergyFundamentalsLoader(BaseLoader):
             """Sum long-minus-short percentages for the requested trader classes."""
             net = pd.Series(0.0, index=raw.index)
             for prefix in prefixes:
-                long_col = f"percentage_of_total_open_interest_{prefix}_other_long"
-                short_col = f"percentage_of_total_open_interest_{prefix}_other_short"
+                category = {
+                    "ifi": "investment_firms",
+                    "ifu": "investment_funds",
+                    "oth": "other_financial_institutions",
+                    "com": "commercial undertakings",
+                    "ope": "operators_with_commercial_obligations",
+                }[prefix]
+                long_col = f"percentage_of_total_open_interest_{category}_other_long"
+                short_col = f"percentage_of_total_open_interest_{category}_other_short"
                 if long_col in raw:
                     net += pd.to_numeric(raw[long_col], errors="coerce").fillna(0.0)
                 if short_col in raw:
                     net -= pd.to_numeric(raw[short_col], errors="coerce").fillna(0.0)
             return net
+
+        categories = {
+            "financial": ("investment_firms", "investment_funds", "other_financial_institutions"),
+            "commercial": ("commercial undertakings",),
+            "operator": ("operators_with_commercial_obligations",),
+        }
+        missing_groups = [
+            group for group, names in categories.items()
+            if not any(
+                f"percentage_of_total_open_interest_{name}_other_{direction}" in raw
+                for name in names for direction in ("long", "short")
+            )
+        ]
+        if missing_groups:
+            raise ValueError(
+                "ESMA client did not return normalized Other-position percentage columns for: "
+                + ", ".join(missing_groups)
+            )
 
         out = pd.DataFrame(index=raw.index)
         out["Date"] = pd.to_datetime(raw["report_date"], errors="coerce", utc=True).dt.tz_localize(None)

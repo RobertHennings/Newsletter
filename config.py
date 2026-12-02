@@ -57,6 +57,7 @@ ENABLED_SECTIONS = [
     "entsoe_outages",
     "eq_forecasts",
     "eq_accuracy",
+    "forecast_surprise",
     "eq_futures",
     "epex_spot",
     "eex_settlements",

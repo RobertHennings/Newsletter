@@ -53,7 +53,7 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 - `CURVE_SPREADS` (default: `{'2s10s': ('2Y', '10Y'), '5s30s': ('5Y', '30Y'), '3m10y': ('3M', '10Y'`)
 - `ECB_CURVE_MATURITIES` (default: `['3M', '6M', '1Y', '2Y', '3Y', '5Y', '7Y', '10Y', '15Y', '20Y', '30Y']`)
 - `ECB_YIELD_CURVE_URL` (default: `https://data-api.ecb.europa.eu/service/data/YC/B.U2.EUR.4F.G_N_A.SV_C_`)
-- `ECB_CISS_URL` (default: `https://data-api.ecb.europa.eu/service/data/CISS/CISS.D.U2.Z0Z.4F.EC.SS_CIN.IDX`)
+- `ECB_CISS_URL` (default: `https://data-api.ecb.europa.eu/service/data/CISS/D.U2.Z0Z.4F.EC.SS_CIN.IDX`)
 - `ECB_CISS_FALLBACK_URL` (default: DBnomics mirror of the ECB CISS series; used if ECB blocks the request)
 
 `get_ecb_stress_indicator(years=5, url=None)` returns a daily `Date`, `CISS` frame for the ECB's euro-area New Composite Indicator of Systemic Stress; higher values indicate higher systemic stress.
@@ -294,7 +294,7 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 | Method | Returns / description |
 |---|---|
 | `get_cftc_positioning(years: int \| None = None) -> pandas.DataFrame` | Managed-money positioning per market, weekly. |
-| `get_esma_energy_positioning(years: int \| None = None) -> pandas.DataFrame` | Weekly energy positioning from `EsmaWeeklyHoldings`, restricted to all energy contracts reported by EEX MIC XEEE across delivery countries, with financial and commercial net positions as a percentage of open interest. |
+| `get_esma_energy_positioning(years: int \| None = None) -> pandas.DataFrame` | Weekly energy positioning from `EsmaWeeklyHoldings`, restricted to energy contracts reported on EEX's regulated market (XEER; legacy XEEE) across delivery countries, with financial and commercial net positions as a percentage of open interest. |
 | `get_eia_seasonal_band(label: str, years: int \| None = None) -> pandas.DataFrame` | Current year vs min / max / average of the previous `years` years by ISO week. |
 | `get_eia_series(label: str) -> pandas.Series` | Weekly EIA series (converted to its display unit), indexed by week-ending date. |
 | `get_eia_summary() -> pandas.DataFrame` | Latest weekly level, change vs previous week, and deviation from the 5-year average (same week). |

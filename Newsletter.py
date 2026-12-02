@@ -652,6 +652,48 @@ def section_energy_risk(win: Window) -> List:
             "range position: 0 = 52-week low, 100 = 52-week high."
         ),
     ]
+    # Show the VIX level against its own trailing distribution so the current
+    # reading has context beyond a single point-in-time quote.
+    vix_history = MARKET.get_price_history(
+        {"VIX": cfg.YF_TICKER_DICT["CBOE Volatility Index"]},
+        cfg.ANALYTICS_HISTORY_DAYS,
+    )["VIX"].dropna()
+    if not vix_history.empty:
+        vix_q20, vix_q80 = vix_history.quantile([0.20, 0.80])
+        vix_latest = vix_history.iloc[-1]
+        vix_rank = (
+            (vix_history < vix_latest).sum()
+            + 0.5 * (vix_history == vix_latest).sum()
+        ) / len(vix_history) * 100
+        vix_fig = go.Figure()
+        vix_fig.add_trace(go.Scatter(
+            x=vix_history.index, y=vix_history.values, mode="lines",
+            name="VIX", line={"color": cfg.NAVY, "width": 2.2},
+        ))
+        for value, label in ((vix_q20, "20th percentile"), (vix_q80, "80th percentile")):
+            vix_fig.add_trace(go.Scatter(
+                x=[vix_history.index[0], vix_history.index[-1]], y=[value, value],
+                mode="lines", name=f"{label} ({value:.1f})",
+                line={"color": cfg.TEAL, "dash": "dot", "width": 1.5},
+            ))
+        vix_fig.add_trace(go.Scatter(
+            x=[vix_history.index[-1]], y=[vix_latest], mode="markers",
+            name=f"Latest {vix_latest:.1f} · {vix_rank:.0f}th pctile",
+            marker={"color": cfg.ORANGE, "size": 8},
+        ))
+        vix_fig.update_layout(
+            template="plotly_white", height=300,
+            title=f"CBOE VIX · latest {vix_latest:.1f} · {vix_rank:.0f}th historical percentile",
+            margin={"t": 55, "b": 35, "l": 55, "r": 20},
+            legend={"orientation": "h", "y": 1.12, "x": 0},
+        )
+        vix_fig.update_yaxes(title_text="VIX index points", rangemode="tozero")
+        out += [
+            Spacer(1, 6),
+            st.heading("CBOE Volatility Index (VIX)", f"Daily close · trailing {cfg.ANALYTICS_HISTORY_DAYS} calendar days"),
+            *_chart_or_note(vix_fig, "VIXHistory.png", height=300),
+            st.source_note("Yahoo Finance (^VIX). Dotted lines show the 20th and 80th percentiles over the displayed history; the latest percentile uses a mid-rank for tied values."),
+        ]
     corr = MARKET.get_correlation_matrix()
     history = MARKET.get_price_history(cfg.CORRELATION_TICKERS, cfg.CORRELATION_DAYS + 60)
     returns = history.pct_change().dropna()
@@ -887,7 +929,12 @@ def section_positioning(win: Window) -> List:
                     g = esma[esma["Market"] == market].sort_values("Date")
                     latest = g.iloc[-1]
                     q20, q80 = g["Financial Net % OI"].quantile([0.20, 0.80])
-                    pctile = (g["Financial Net % OI"] <= latest["Financial Net % OI"]).mean() * 100
+                    historical = g["Financial Net % OI"].dropna()
+                    # Mid-rank ties so a flat/zero history reports a neutral 50th
+                    # percentile instead of a misleading 100th percentile.
+                    below = (historical < latest["Financial Net % OI"]).sum()
+                    tied = (historical == latest["Financial Net % OI"]).sum()
+                    pctile = (below + 0.5 * tied) / len(historical) * 100 if len(historical) else np.nan
                     prior = g[g["Date"] < latest["Date"]]
                     week_change = latest["Financial Net % OI"] - prior.iloc[-1]["Financial Net % OI"] if not prior.empty else np.nan
                     summary_rows.append({
@@ -1958,6 +2005,97 @@ def section_eq_accuracy(win: Window) -> List:
     ]
 
 
+def section_forecast_surprise(win: Window) -> List:
+    """Relate realized German net-load forecast misses to hourly EPEX day-ahead prices.
+
+        Args:
+            win (Window): Report-window dictionary with the issue date and reporting dates.
+
+        Returns:
+            List: Flowables with surprise-bucket price comparisons, a scatter chart, and methodology notes.
+    """
+    accuracy = EQ.get_forecast_accuracy(days_back=30).set_index("Time").sort_index()
+    required = [
+        "DE consumption fc", "DE consumption act",
+        "DE wind power fc", "DE wind power act",
+        "DE solar power fc", "DE solar power act",
+    ]
+    missing = [column for column in required if column not in accuracy]
+    if missing:
+        raise RuntimeError(f"Energy Quantified forecast response is missing: {', '.join(missing)}")
+
+    # Forecast/actual curves may be quarter-hourly; compare like-for-like hourly means.
+    hourly = accuracy[required].resample("h").mean()
+    hourly["Net-load surprise (GW)"] = (
+        (hourly["DE consumption act"] - hourly["DE consumption fc"])
+        - (hourly["DE wind power act"] - hourly["DE wind power fc"])
+        - (hourly["DE solar power act"] - hourly["DE solar power fc"])
+    ) / 1000.0
+    spot = EQ.get_epex_spot_history(days_back=35).set_index("Time")["EPEX Spot"]
+    spot = spot.sort_index().resample("h").mean().rename("EPEX Spot (€/MWh)")
+    sample = hourly[["Net-load surprise (GW)"]].join(spot, how="inner").dropna()
+    if len(sample) < 24:
+        raise RuntimeError("Fewer than 24 hourly forecast-surprise and EPEX price observations overlap.")
+
+    if sample["Net-load surprise (GW)"].nunique() < 2:
+        sample["Surprise bucket"] = 1
+    else:
+        sample["Surprise bucket"] = pd.qcut(
+            sample["Net-load surprise (GW)"], q=5, duplicates="drop"
+        ).cat.codes + 1
+    bucket = sample.groupby("Surprise bucket", observed=True).agg(
+        Hours=("EPEX Spot (€/MWh)", "size"),
+        Surprise=("Net-load surprise (GW)", "mean"),
+        Price=("EPEX Spot (€/MWh)", "mean"),
+    ).reset_index()
+    low_bucket_price = bucket["Price"].iloc[0]
+    bucket["Price change vs low"] = bucket["Price"] - low_bucket_price
+    bucket["Surprise bucket"] = bucket["Surprise bucket"].map(
+        lambda value: f"Q{value} (low → high)"
+    )
+    shown = _fmt_cols(bucket.rename(columns={
+        "Surprise": "Mean net-load miss (GW)",
+        "Price": "Mean price (€/MWh)",
+        "Price change vs low": "Δ vs Q1 (€/MWh)",
+    }), {
+        "Mean net-load miss (GW)": "{:+.2f}",
+        "Mean price (€/MWh)": "{:,.1f}",
+        "Δ vs Q1 (€/MWh)": "{:+.1f}",
+    })
+    slope, intercept = (
+        np.polyfit(sample["Net-load surprise (GW)"], sample["EPEX Spot (€/MWh)"], 1)
+        if sample["Net-load surprise (GW)"].nunique() > 1
+        else (float("nan"), sample["EPEX Spot (€/MWh)"].mean())
+    )
+    correlation = sample["Net-load surprise (GW)"].corr(sample["EPEX Spot (€/MWh)"])
+    x = np.linspace(sample["Net-load surprise (GW)"].min(), sample["Net-load surprise (GW)"].max(), 100)
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=sample["Net-load surprise (GW)"], y=sample["EPEX Spot (€/MWh)"],
+        mode="markers", name="Hourly observations",
+        marker={"color": cfg.TEAL, "size": 5, "opacity": 0.35},
+    ))
+    if pd.notna(slope):
+        fig.add_trace(go.Scatter(
+            x=x, y=intercept + slope * x, mode="lines", name="Linear fit",
+            line={"color": cfg.NAVY, "width": 2},
+        ))
+    fig.update_layout(
+        template="plotly_white", height=330,
+        title=f"Net-load surprise vs EPEX price · r = {correlation:+.2f} · {len(sample):,} hourly observations",
+        xaxis_title="Realized net-load miss (GW; positive = tighter than forecast)",
+        yaxis_title="EPEX day-ahead price (€/MWh)",
+        margin={"t": 55, "b": 55, "l": 65, "r": 20},
+    )
+    return [
+        st.heading("Power: Forecast Surprise & Price Impact", "German realized net-load forecast miss versus hourly EPEX day-ahead prices · trailing 30 days"),
+        st.build_table(shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 110)),
+        *_chart_or_note(fig, "ForecastSurprisePriceImpact.png", height=330),
+        st.note(f"Across the matched hours, a +1 GW net-load miss is associated with about {slope:+.1f} €/MWh in the fitted line (correlation {correlation:+.2f}). Positive surprise means demand exceeded forecast and/or wind and solar generation fell short. This is a contemporaneous association in the sample, not a causal or out-of-sample price forecast."),
+        st.source_note("Energy Quantified day-ahead wind, solar and consumption forecast/actual curves and German EPEX spot prices; values aligned to hourly means."),
+    ]
+
+
 def section_eq_futures(win: Window) -> List:
     """Exchange futures via Energy Quantified: forward strip of the first curve plus front-month history of all curves.
 
@@ -2275,6 +2413,36 @@ def section_performance(win: Window) -> List:
             ),
             Spacer(1, 10),
         ]
+    # A cross-category equity ETF leaderboard complements the grouped overview
+    # above. Rank by YTD performance and show the shorter horizons for context.
+    equity_universes = [
+        ("Region", cfg.YF_GLOBAL_STOCKS_DICT),
+        ("Sector", cfg.YF_SECTORS_DICT),
+        ("Style", {name: ticker for name, ticker in cfg.YF_SMART_BETA.items()
+                   if name not in {"Inflation", "Deflation"}}),
+        ("Factor", cfg.FACTOR_TICKERS),
+    ]
+    league_tickers: Dict[str, str] = {}
+    seen_tickers = set()
+    for category, instruments in equity_universes:
+        for name, ticker in instruments.items():
+            if ticker in seen_tickers:
+                continue
+            seen_tickers.add(ticker)
+            league_tickers[f"{name} ({category})"] = ticker
+    league = MARKET.get_performance_table(league_tickers).reset_index(names="ETF")
+    if not league.empty:
+        league = league.sort_values("YtD %", ascending=False, na_position="last").head(20).copy()
+        league.insert(0, "Rank", range(1, len(league) + 1))
+        league = league.rename(columns={"Ticker": "Symbol", "1-Day %": "1D", "7-Day %": "7D", "30-Day %": "30D", "YtD %": "YTD"})
+        league = league[["Rank", "ETF", "Symbol", "1D", "7D", "30D", "YTD"]]
+        for column in ["1D", "7D", "30D", "YTD"]:
+            league[column] = league[column].map(lambda value: f"{value:+.1f}%" if pd.notna(value) else "—")
+        out += [
+            st.heading("ETF League Table", "Top 20 equity ETFs by year-to-date return · adjusted-price performance"),
+            st.build_table(league, st.table_style_eurex_events, col_widths=_equal_widths(league, 0.40 * inch), wrap_cols=["ETF"]),
+            st.note("Universe combines regional equity, sector, style and factor ETFs. Duplicate tickers are listed once; ETFs without a valid YTD return rank below available observations."),
+        ]
     return out + [st.source_note("Yahoo Finance (ETF proxies).")]
 
 
@@ -2363,8 +2531,8 @@ def section_ecb_stress(win: Window) -> List:
     }])
     return [
         st.heading("ECB Systemic Stress (CISS)", "Daily euro-area financial-market stress indicator"),
-        st.build_table(summary, st.table_style_eurex_events),
         *_chart_or_note(fig, "ECBSystemicStress.png"),
+        st.build_table(summary, st.table_style_eurex_events),
         st.note("Higher CISS readings indicate greater joint stress across financial intermediaries, money, equity, bond and FX markets. The percentile compares the latest reading with roughly one year of observations."),
         st.source_note(f"{ciss_source}, New Composite Indicator of Systemic Stress (CISS), euro area, daily. Updated with the previous day's data."),
     ]
@@ -2567,6 +2735,7 @@ SECTION_BUILDERS: Dict[str, Tuple[str, Callable[[Window], List]]] = {
     "entsoe_outages": ("Power: Generation Outages", section_entsoe_outages),
     "eq_forecasts": ("Power: Energy Quantified", section_eq_forecasts),
     "eq_accuracy": ("Power: Model Accuracy", section_eq_accuracy),
+    "forecast_surprise": ("Power: Forecast Surprise & Price Impact", section_forecast_surprise),
     "eq_futures": ("Power, Gas & Carbon Futures", section_eq_futures),
     "epex_spot": ("EPEX Spot", section_epex_spot),
     "eex_settlements": ("EEX Settlements", section_eex_settlements),
