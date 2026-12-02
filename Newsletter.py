@@ -56,6 +56,7 @@ ENTSOE = dl.EntsoeLoader.from_config(cfg)
 EQ = dl.EnergyQuantifiedLoader.from_config(cfg)
 REBASE = dl.RebaseEnergyLoader.from_config(cfg)
 TANKERKOENIG = dl.TankerkoenigLoader.from_config(cfg)
+INFRANODE_FUEL = dl.InfraNodeFuelLoader.from_config(cfg)
 
 Window = Dict[str, Any]  # output of util.get_report_window
 
@@ -549,7 +550,7 @@ def section_power_transition_capture(win: Window) -> List:
 
 
 def section_fuel_prices(win: Window) -> List:
-    """Current German average and median pump prices for E5, E10 and diesel.
+    """Current average and median pump prices for E5, E10 and diesel.
 
     Args:
         win (Window): Report-window dictionary with the issue date and reporting period.
@@ -557,15 +558,28 @@ def section_fuel_prices(win: Window) -> List:
     Returns:
         List: Report flowables for current nationwide pump-price statistics.
     """
-    prices = TANKERKOENIG.get_fuel_price_stats()
+    try:
+        prices = TANKERKOENIG.get_fuel_price_stats()
+        source = "Tankerkönig nationwide"
+        location = "Germany"
+        fallback_note = []
+    except Exception as tanker_error:  # noqa: BLE001 - use the keyless city feed while Tankerkönig access is unavailable
+        prices = INFRANODE_FUEL.get_fuel_price_stats()
+        city = str(prices["City"].iloc[0]).replace("-", " ").title()
+        source = "InfraNode (Tankerkönig / MTS-K station feed)"
+        location = city
+        fallback_note = [
+            st.note(f"Tankerkönig direct statistics are unavailable ({type(tanker_error).__name__}); showing the open-station aggregate for {city} from InfraNode instead.")
+        ]
     shown = _fmt_cols(prices, {"Mean EUR/l": "{:,.3f}", "Median EUR/l": "{:,.3f}", "Stations": "{:,.0f}"})
     as_of = pd.Timestamp(prices["Updated"].iloc[0]).strftime("%d %b %Y, %H:%M %Z") if prices["Updated"].notna().any() else "latest reported snapshot"
     return [
-        st.heading("German Fuel Prices", f"Current nationwide pump price snapshot · {as_of}"),
+        st.heading("German Fuel Prices", f"{location} · current pump price snapshot · {as_of}"),
+        *fallback_note,
         st.build_table(shown[["Fuel", "Mean EUR/l", "Median EUR/l", "Stations"]],
                        st.table_style_eurex_events, col_widths=_equal_widths(shown[["Fuel", "Mean EUR/l", "Median EUR/l", "Stations"]], 100)),
-        st.note("Prices are EUR per litre. This is a pump-price indicator, separate from crude oil and refined-product futures; the API provides a live snapshot, not historical daily averages."),
-        st.source_note("Tankerkönig / Markttransparenzstelle für Kraftstoffe (MTS-K); nationwide E5, E10 and diesel price statistics. Attribution: Tankerkönig."),
+        st.note("Prices are EUR per litre. This is a pump-price indicator, separate from crude oil and refined-product futures; this API provides a live snapshot, not historical daily averages."),
+        st.source_note(f"{source}; current E5, E10 and diesel prices from open stations. Attribution: Tankerkönig / MTS-K."),
     ]
 
 
@@ -2304,6 +2318,7 @@ def section_ecb_stress(win: Window) -> List:
             List: Flowables containing the current reading, recent change, and history chart.
     """
     history = MACRO.get_ecb_stress_indicator()
+    ciss_source = history.attrs.get("data_source", "ECB Data Portal")
     recent = history.tail(260).copy()
     latest = history.iloc[-1]
     prior = history[history["Date"] <= latest["Date"] - pd.Timedelta(days=30)]
@@ -2324,7 +2339,7 @@ def section_ecb_stress(win: Window) -> List:
         st.build_table(summary, st.table_style_eurex_events),
         *_chart_or_note(fig, "ECBSystemicStress.png"),
         st.note("Higher CISS readings indicate greater joint stress across financial intermediaries, money, equity, bond and FX markets. The percentile compares the latest reading with roughly one year of observations."),
-        st.source_note("ECB Data Portal, New Composite Indicator of Systemic Stress (CISS), euro area, daily. Updated with the previous day's data."),
+        st.source_note(f"{ciss_source}, New Composite Indicator of Systemic Stress (CISS), euro area, daily. Updated with the previous day's data."),
     ]
 
 

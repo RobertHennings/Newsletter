@@ -551,12 +551,10 @@ EIA_BAND_SERIES = [
 EIA_BAND_YEARS = 5
 # CFTC disaggregated futures-only report, managed money
 CFTC_URL = "https://publicreporting.cftc.gov/resource/72hh-3qpy.json"
-ESMA_COT_URL = "https://registers.esma.europa.eu/solr/esma_registers_coder58/select"
+ECB_CISS_FALLBACK_URL = "https://api.db.nomics.world/v22/series/ECB/CISS/D.U2.Z0Z.4F.EC.SS_CIN.IDX"
+INFRANODE_FUEL_CITY = "kiel"
+INFRANODE_FUEL_URL = "https://infranode.dev/api/v1/cities/{city}/fuel-prices"
 ESMA_COT_HISTORY_YEARS = 3
-ESMA_COT_ENERGY_TERMS = [
-    "electricity", "power", "gas", "natural", "oil", "crude", "brent", "gasoil",
-    "diesel", "coal", "emission", "allowance", "carbon", "gasoline", "fuel",
-]
 CFTC_MARKETS = {
     "WTI (NYMEX)": "WTI-PHYSICAL - NEW YORK MERCANTILE EXCHANGE",
     "Brent (NYMEX)": "BRENT LAST DAY - NEW YORK MERCANTILE EXCHANGE",

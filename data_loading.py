@@ -792,6 +792,7 @@ class MacroDataLoader(BaseLoader):
     ECB_CURVE_MATURITIES = ["3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "15Y", "20Y", "30Y"]
     ECB_YIELD_CURVE_URL = "https://data-api.ecb.europa.eu/service/data/YC/B.U2.EUR.4F.G_N_A.SV_C_YM"
     ECB_CISS_URL = "https://data-api.ecb.europa.eu/service/data/CISS/CISS.D.U2.Z0Z.4F.EC.SS_CIN.IDX"
+    ECB_CISS_FALLBACK_URL = "https://api.db.nomics.world/v22/series/ECB/CISS/D.U2.Z0Z.4F.EC.SS_CIN.IDX"
     ECONOMIC_CALENDAR_URL = "https://economic-calendar.tradingview.com/events"
     EUREX_DELIVERABLE_BONDS_URL = "https://www.eurex.com/resource/blob/2845860/f4985c36fead0455ec7e29334d7279c1/data/deliverable-bonds-and-conversion-factors.csv"
     EUREX_STATS_URL = "https://www.eurex.com/ex-en/data/statistics/market-statistics-online"
@@ -1160,7 +1161,27 @@ class MacroDataLoader(BaseLoader):
         if url is None:
             url = self.ECB_CISS_URL
         start = (pd.Timestamp.now().normalize() - pd.DateOffset(years=years)).strftime("%Y-%m-%d")
-        raw = self.read_csv_url(f"{url}?startPeriod={start}&format=csvdata")
+        source = "ECB Data Portal"
+        try:
+            response = self.http_get(
+                f"{url}?startPeriod={start}&format=csvdata",
+                headers={**self.HTTP_HEADERS, "Accept": "text/csv;version=2.0.0"},
+            )
+            raw = pd.read_csv(StringIO(response.text))
+        except Exception as ecb_error:
+            try:
+                mirror = self.http_get(self.ECB_CISS_FALLBACK_URL, params={"observations": 1}).json()
+                docs = mirror.get("series", {}).get("docs", [])
+                if not docs or not docs[0].get("period"):
+                    raise ValueError("DBnomics returned no CISS observations")
+                series = docs[0]
+                raw = pd.DataFrame({"TIME_PERIOD": series["period"], "OBS_VALUE": series["value"]})
+                source = "DBnomics mirror of ECB data"
+            except Exception as mirror_error:
+                raise RuntimeError(
+                    f"ECB CISS endpoint failed ({type(ecb_error).__name__}: {ecb_error}); "
+                    f"fallback failed ({type(mirror_error).__name__}: {mirror_error})"
+                ) from mirror_error
         if not {"TIME_PERIOD", "OBS_VALUE"}.issubset(raw.columns):
             raise ValueError("ECB CISS response is missing TIME_PERIOD or OBS_VALUE")
         out = raw[["TIME_PERIOD", "OBS_VALUE"]].rename(
@@ -1169,8 +1190,10 @@ class MacroDataLoader(BaseLoader):
         out["Date"] = pd.to_datetime(out["Date"], errors="coerce")
         out["CISS"] = pd.to_numeric(out["CISS"], errors="coerce")
         out = out.dropna().sort_values("Date").reset_index(drop=True)
+        out = out[out["Date"] >= pd.Timestamp(start)]
         if out.empty:
             raise ValueError("ECB CISS returned no valid observations")
+        out.attrs["data_source"] = source
         return out
 
     def get_market_watch_data(
@@ -1581,12 +1604,7 @@ class EnergyFundamentalsLoader(BaseLoader):
         "NY Harbor ULSD": "NY HARBOR ULSD - NEW YORK MERCANTILE EXCHANGE",
     }
     CFTC_URL = "https://publicreporting.cftc.gov/resource/72hh-3qpy.json"
-    ESMA_COT_URL = "https://registers.esma.europa.eu/solr/esma_registers_coder58/select"
     ESMA_COT_HISTORY_YEARS = 3
-    ESMA_COT_ENERGY_TERMS = [
-        "electricity", "power", "gas", "natural", "oil", "crude", "brent", "gasoil",
-        "diesel", "coal", "emission", "allowance", "carbon", "gasoline", "fuel",
-    ]
     EIA_BAND_YEARS = 5
     EIA_SERIES = {
         "US Crude Stocks ex SPR": ("pet", "WCESTUS1", 1000.0, "mb"),
@@ -1692,12 +1710,11 @@ class EnergyFundamentalsLoader(BaseLoader):
 
     @cached
     def get_esma_energy_positioning(self, years: Optional[int] = None) -> pd.DataFrame:
-        """Fetch ESMA weekly energy-derivative positions and derive financial and commercial net % open interest.
+        """Fetch ESMA weekly energy-derivative positions through the project ESMA client.
 
-            Queries the ESMA Commodity Derivatives Weekly Position Reporting Solr endpoint. It selects
-            reports classified as "Other" (positions not reported as risk-reducing commercial activity),
-            then sums investment firms, investment funds and other financial institutions into a financial
-            positioning measure. Contract matching is performed by broad energy-related name terms.
+            The client fetches and normalizes weekly ESMA register reports. This method selects the
+            non-risk-reducing ("Other") percentages, matches energy contracts by their names, and sums
+            investment firms, funds, and other financial institutions into a financial positioning measure.
 
             Args:
                 years (Optional[int], optional): Trailing calendar years of weekly history. Defaults to None,
@@ -1711,39 +1728,31 @@ class EnergyFundamentalsLoader(BaseLoader):
             years = self.ESMA_COT_HISTORY_YEARS
         if years <= 0:
             raise ValueError("years must be positive")
-        since = (pd.Timestamp.now().normalize() - pd.DateOffset(years=years)).strftime("%Y-%m-%dT00:00:00Z")
-        terms = getattr(self, "ESMA_COT_ENERGY_TERMS", self.ESMA_COT_ENERGY_TERMS)
-        term_query = " OR ".join(str(term).replace('"', "") for term in terms)
-        query = (
-            f"wp_refdt:[{since} TO *] AND wp_pos_name:Other "
-            f"AND wp_cednm:({term_query})"
-        )
-        page_size, start, docs = 5000, 0, []
-        while True:
-            response = self.http_get(
-                self.ESMA_COT_URL,
-                params={"q": query, "rows": page_size, "start": start, "wt": "json", "sort": "wp_refdt asc"},
-            ).json()
-            result = response.get("response", {})
-            page = result.get("docs", [])
-            if not page:
-                break
-            docs.extend(page)
-            start += len(page)
-            if start >= int(result.get("numFound", start)) or len(page) < page_size:
-                break
+        from esma_weekly_holdings import EsmaWeeklyHoldings
+
+        start = (pd.Timestamp.now().normalize() - pd.DateOffset(years=years)).date()
+        end = pd.Timestamp.now().date()
+        esma_session = requests.Session()
+        esma_session.headers.update(self.HTTP_HEADERS)
+        reports = EsmaWeeklyHoldings(
+            session=esma_session, timeout=self.HTTP_TIMEOUT
+        ).fetch_reports(start, end)
         columns = [
             "Date", "Market", "MIC", "Venue", "Contract", "Code",
             "Financial Net % OI", "Commercial Net % OI", "Operator Net % OI",
         ]
-        if not docs:
+        if reports.empty:
             return pd.DataFrame(columns=columns)
-        raw = pd.DataFrame(docs)
-        required = {"wp_refdt", "wp_cednm", "wp_pos_cat"}
+        raw = reports.copy()
+        required = {"report_date", "contract_name"}
         if not required.issubset(raw.columns):
             raise ValueError(f"ESMA COT response missing fields: {sorted(required - set(raw.columns))}")
-        raw["_category"] = raw["wp_pos_cat"].astype(str).str.lower()
-        raw = raw[raw["_category"].str.contains("percentage", na=False)].copy()
+        energy_terms = (
+            "electricity", "power", "gas", "natural", "oil", "crude", "brent", "gasoil",
+            "diesel", "coal", "emission", "allowance", "carbon", "gasoline", "fuel",
+        )
+        contract_text = raw["contract_name"].fillna("").astype(str).str.lower()
+        raw = raw[contract_text.str.contains("|".join(energy_terms), regex=True, na=False)].copy()
         if raw.empty:
             return pd.DataFrame(columns=columns)
 
@@ -1751,7 +1760,8 @@ class EnergyFundamentalsLoader(BaseLoader):
             """Sum long-minus-short percentages for the requested trader classes."""
             net = pd.Series(0.0, index=raw.index)
             for prefix in prefixes:
-                long_col, short_col = f"wp_{prefix}_lo", f"wp_{prefix}_sh"
+                long_col = f"percentage_of_total_open_interest_{prefix}_other_long"
+                short_col = f"percentage_of_total_open_interest_{prefix}_other_short"
                 if long_col in raw:
                     net += pd.to_numeric(raw[long_col], errors="coerce").fillna(0.0)
                 if short_col in raw:
@@ -1759,11 +1769,11 @@ class EnergyFundamentalsLoader(BaseLoader):
             return net
 
         out = pd.DataFrame(index=raw.index)
-        out["Date"] = pd.to_datetime(raw["wp_refdt"], errors="coerce", utc=True).dt.tz_localize(None)
-        out["MIC"] = raw.get("tv_mic", "").fillna("") if isinstance(raw.get("tv_mic", ""), pd.Series) else ""
-        out["Venue"] = raw.get("tv_name", "").fillna("") if isinstance(raw.get("tv_name", ""), pd.Series) else ""
-        out["Contract"] = raw["wp_cednm"].fillna("").astype(str)
-        out["Code"] = raw.get("wp_vpcode", "").fillna("") if isinstance(raw.get("wp_vpcode", ""), pd.Series) else ""
+        out["Date"] = pd.to_datetime(raw["report_date"], errors="coerce", utc=True).dt.tz_localize(None)
+        out["MIC"] = raw.get("trading_venue_mic", pd.Series("", index=raw.index)).fillna("")
+        out["Venue"] = raw.get("trading_venue", pd.Series("", index=raw.index)).fillna("")
+        out["Contract"] = raw["contract_name"].fillna("").astype(str)
+        out["Code"] = raw.get("venue_product_code", pd.Series("", index=raw.index)).fillna("")
         out["Market"] = out.apply(
             lambda row: row["Contract"] + " (" + ", ".join(
                 value for value in (row["Code"], row["MIC"]) if value
@@ -1775,8 +1785,8 @@ class EnergyFundamentalsLoader(BaseLoader):
         out["Operator Net % OI"] = net_for(("ope",))
         out = out.dropna(subset=["Date"])
         # An amended publication supersedes the older row for the same report date and contract.
-        if "wp_pubdt" in raw:
-            out["_published"] = pd.to_datetime(raw.loc[out.index, "wp_pubdt"], errors="coerce", utc=True)
+        if "publication_datetime" in raw:
+            out["_published"] = pd.to_datetime(raw.loc[out.index, "publication_datetime"], errors="coerce", utc=True)
         else:
             out["_published"] = pd.NaT
         out = out.sort_values("_published").drop_duplicates(["Date", "Market"], keep="last")
@@ -2279,6 +2289,56 @@ class TankerkoenigLoader(BaseLoader):
                          "Stations": stats.get("count"), "Updated": timestamp})
         if not rows:
             raise RuntimeError("Tankerkoenig returned no fuel statistics")
+        return pd.DataFrame(rows)
+
+
+class InfraNodeFuelLoader(BaseLoader):
+    """City-level fuel-price snapshot through the keyless InfraNode endpoint."""
+
+    INFRANODE_FUEL_CITY = "kiel"
+    INFRANODE_FUEL_URL = "https://infranode.dev/api/v1/cities/{city}/fuel-prices"
+
+    @cached
+    def get_fuel_price_stats(self, city: Optional[str] = None) -> pd.DataFrame:
+        """Mean and median E5, E10 and diesel prices at open stations in one German city.
+
+            InfraNode aggregates the Tankerkönig/MTS-K feed and returns station-level prices.
+            The statistics are calculated from the open stations in the response.
+
+            Args:
+                city (Optional[str], optional): InfraNode city slug. Defaults to configured FUEL_CITY.
+
+            Returns:
+                pd.DataFrame: Fuel, mean and median price in EUR/litre, station count, retrieval time and city.
+            """
+        city = city or self.INFRANODE_FUEL_CITY
+        response = self.http_get(self.INFRANODE_FUEL_URL.format(city=city)).json()
+        data_block = response.get("data") if isinstance(response.get("data"), dict) else response
+        payload = data_block.get("payload") if isinstance(data_block.get("payload"), dict) else data_block
+        meta = response.get("meta") if isinstance(response.get("meta"), dict) else {}
+        status = str(data_block.get("source_status") or meta.get("source_status") or "ok").lower()
+        if status not in {"ok", "available", "fresh", "stale", "success"}:
+            detail = data_block.get("message") or meta.get("message") or status
+            raise RuntimeError(f"InfraNode fuel-price source status is {status}: {detail}")
+        stations = payload.get("stations") or response.get("stations") or []
+        opened = [
+            station for station in stations
+            if station.get("is_open") is True or str(station.get("is_open", "")).lower() in {"true", "1", "yes"}
+        ]
+        labels = {"e5": "Super E5", "e10": "Super E10", "diesel": "Diesel"}
+        retrieved = data_block.get("retrieved_at") or payload.get("retrieved_at") or meta.get("retrieved_at")
+        city_name = data_block.get("city_slug") or payload.get("city_slug") or city
+        rows = []
+        for field, label in labels.items():
+            values = pd.to_numeric(pd.Series([s.get(field) for s in opened]), errors="coerce").dropna()
+            if values.empty:
+                continue
+            rows.append({
+                "Fuel": label, "Mean EUR/l": float(values.mean()), "Median EUR/l": float(values.median()),
+                "Stations": int(len(values)), "Updated": retrieved, "City": city_name,
+            })
+        if not rows:
+            raise RuntimeError(f"InfraNode returned no open-station fuel prices for {city_name} (source status: {status})")
         return pd.DataFrame(rows)
 
 

@@ -54,6 +54,7 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 - `ECB_CURVE_MATURITIES` (default: `['3M', '6M', '1Y', '2Y', '3Y', '5Y', '7Y', '10Y', '15Y', '20Y', '30Y']`)
 - `ECB_YIELD_CURVE_URL` (default: `https://data-api.ecb.europa.eu/service/data/YC/B.U2.EUR.4F.G_N_A.SV_C_`)
 - `ECB_CISS_URL` (default: `https://data-api.ecb.europa.eu/service/data/CISS/CISS.D.U2.Z0Z.4F.EC.SS_CIN.IDX`)
+- `ECB_CISS_FALLBACK_URL` (default: DBnomics mirror of the ECB CISS series; used if ECB blocks the request)
 
 `get_ecb_stress_indicator(years=5, url=None)` returns a daily `Date`, `CISS` frame for the ECB's euro-area New Composite Indicator of Systemic Stress; higher values indicate higher systemic stress.
 - `ECONOMIC_CALENDAR_URL` (default: `https://economic-calendar.tradingview.com/events`)
@@ -121,6 +122,10 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 ## TankerkoenigLoader
 
 Requires `TANKERKOENIG_API_KEY` in `.env`. `get_fuel_price_stats()` returns current national mean and median prices for Super E5, Super E10 and diesel; it is a snapshot, not historical price series.
+
+## InfraNodeFuelLoader
+
+Keyless city fallback for current E5, E10 and diesel prices. `INFRANODE_FUEL_CITY` defaults to `kiel`; `INFRANODE_FUEL_URL` is the city fuel-prices endpoint. `get_fuel_price_stats(city=None)` calculates mean and median from open stations returned by InfraNode. The newsletter uses this when the direct Tankerkönig API is unavailable; this is a city snapshot, not a national statistic.
 
 ## WeatherDataLoader
 
@@ -281,9 +286,7 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 - `CFTC_HISTORY_YEARS` (default: `3`)
 - `CFTC_MARKETS` (default: `{'WTI (NYMEX)': 'WTI-PHYSICAL - NEW YORK MERCANTILE EXCHANGE', 'Brent `)
 - `CFTC_URL` (default: `https://publicreporting.cftc.gov/resource/72hh-3qpy.json`)
-- `ESMA_COT_ENERGY_TERMS` (default: common electricity, power, gas, oil, coal and emissions terms used to discover energy contracts)
 - `ESMA_COT_HISTORY_YEARS` (default: `3`)
-- `ESMA_COT_URL` (default: `https://registers.esma.europa.eu/solr/esma_registers_coder58/select`)
 - `EIA_BAND_YEARS` (default: `5`)
 - `EIA_SERIES` (default: `{'US Crude Stocks ex SPR': ('pet', 'WCESTUS1', 1000.0, 'mb'), 'Cushing`)
 - `EIA_URL` (default: `https://www.eia.gov/dnav/{area}/hist_xls/{series}w.xls`)
@@ -291,7 +294,7 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 | Method | Returns / description |
 |---|---|
 | `get_cftc_positioning(years: int \| None = None) -> pandas.DataFrame` | Managed-money positioning per market, weekly. |
-| `get_esma_energy_positioning(years: int \| None = None) -> pandas.DataFrame` | Weekly ESMA energy positions with financial and commercial net positions as a percentage of open interest. |
+| `get_esma_energy_positioning(years: int \| None = None) -> pandas.DataFrame` | Weekly energy positioning from `EsmaWeeklyHoldings`, with financial and commercial net positions as a percentage of open interest. |
 | `get_eia_seasonal_band(label: str, years: int \| None = None) -> pandas.DataFrame` | Current year vs min / max / average of the previous `years` years by ISO week. |
 | `get_eia_series(label: str) -> pandas.Series` | Weekly EIA series (converted to its display unit), indexed by week-ending date. |
 | `get_eia_summary() -> pandas.DataFrame` | Latest weekly level, change vs previous week, and deviation from the 5-year average (same week). |

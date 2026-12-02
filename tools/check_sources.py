@@ -87,6 +87,7 @@ CHECKS: Dict[str, Callable[[], object]] = {
     "Energy Quantified EEX Peak forward curve (key)": lambda: EQ.get_forward_curve(cfg.EQ_EEX_OHLC_CURVES["EEX DE Peak"]),
     "Rebase Grid German power (key/open access)": lambda: REBASE.get_german_power(),
     "fuel prices: Tankerkönig national statistics (key)": lambda: dl.TankerkoenigLoader.from_config(cfg).get_fuel_price_stats(),
+    "fuel prices: InfraNode Kiel (keyless fallback)": lambda: dl.InfraNodeFuelLoader.from_config(cfg).get_fuel_price_stats(),
     "news: FinNews library": lambda: NEWS.get_finnews_news(),
 }
 
