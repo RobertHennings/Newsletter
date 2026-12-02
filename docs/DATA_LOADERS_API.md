@@ -121,11 +121,11 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 
 ## TankerkoenigLoader
 
-Requires `TANKERKOENIG_API_KEY` in `.env`. `get_fuel_price_stats()` returns current national mean and median prices for Super E5, Super E10 and diesel; it is a snapshot, not historical price series.
+Requires `TANKERKOENIG_API_KEY` in `.env`. `get_fuel_price_stats()` returns current national mean and median prices for Super E5, Super E10 and diesel, plus Min/Max if the statistics response supplies them. The current stats endpoint is a snapshot; historical Tankerkönig CSV archives require separate registered archive access.
 
 ## InfraNodeFuelLoader
 
-Keyless city fallback for current E5, E10 and diesel prices. `INFRANODE_FUEL_CITY` defaults to `kiel`; `INFRANODE_FUEL_URL` is the city fuel-prices endpoint. `get_fuel_price_stats(city=None)` calculates mean and median from open stations returned by InfraNode. The newsletter uses this when the direct Tankerkönig API is unavailable; this is a city snapshot, not a national statistic.
+Keyless city fallback for current E5, E10 and diesel prices. `INFRANODE_FUEL_CITY` defaults to `kiel`; `INFRANODE_FUEL_URL` is the city fuel-prices endpoint. `get_fuel_price_stats(city=None)` calculates mean, median, minimum and maximum from open stations returned by InfraNode. The newsletter uses this when the direct Tankerkönig API is unavailable; this is a city snapshot, not a national statistic.
 
 ## WeatherDataLoader
 
@@ -294,7 +294,7 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 | Method | Returns / description |
 |---|---|
 | `get_cftc_positioning(years: int \| None = None) -> pandas.DataFrame` | Managed-money positioning per market, weekly. |
-| `get_esma_energy_positioning(years: int \| None = None) -> pandas.DataFrame` | Weekly energy positioning from `EsmaWeeklyHoldings`, with financial and commercial net positions as a percentage of open interest. |
+| `get_esma_energy_positioning(years: int \| None = None) -> pandas.DataFrame` | Weekly energy positioning from `EsmaWeeklyHoldings`, restricted to all energy contracts reported by EEX MIC XEEE across delivery countries, with financial and commercial net positions as a percentage of open interest. |
 | `get_eia_seasonal_band(label: str, years: int \| None = None) -> pandas.DataFrame` | Current year vs min / max / average of the previous `years` years by ISO week. |
 | `get_eia_series(label: str) -> pandas.Series` | Weekly EIA series (converted to its display unit), indexed by week-ending date. |
 | `get_eia_summary() -> pandas.DataFrame` | Latest weekly level, change vs previous week, and deviation from the 5-year average (same week). |

@@ -571,14 +571,17 @@ def section_fuel_prices(win: Window) -> List:
         fallback_note = [
             st.note(f"Tankerkönig direct statistics are unavailable ({type(tanker_error).__name__}); showing the open-station aggregate for {city} from InfraNode instead.")
         ]
-    shown = _fmt_cols(prices, {"Mean EUR/l": "{:,.3f}", "Median EUR/l": "{:,.3f}", "Stations": "{:,.0f}"})
+    shown = _fmt_cols(prices, {
+        "Mean EUR/l": "{:,.3f}", "Median EUR/l": "{:,.3f}",
+        "Min EUR/l": "{:,.3f}", "Max EUR/l": "{:,.3f}", "Stations": "{:,.0f}",
+    }).fillna("—")
     as_of = pd.Timestamp(prices["Updated"].iloc[0]).strftime("%d %b %Y, %H:%M %Z") if prices["Updated"].notna().any() else "latest reported snapshot"
     return [
         st.heading("German Fuel Prices", f"{location} · current pump price snapshot · {as_of}"),
         *fallback_note,
-        st.build_table(shown[["Fuel", "Mean EUR/l", "Median EUR/l", "Stations"]],
-                       st.table_style_eurex_events, col_widths=_equal_widths(shown[["Fuel", "Mean EUR/l", "Median EUR/l", "Stations"]], 100)),
-        st.note("Prices are EUR per litre. This is a pump-price indicator, separate from crude oil and refined-product futures; this API provides a live snapshot, not historical daily averages."),
+        st.build_table(shown[["Fuel", "Mean EUR/l", "Median EUR/l", "Min EUR/l", "Max EUR/l", "Stations"]],
+                       st.table_style_eurex_events, col_widths=_equal_widths(shown[["Fuel", "Mean EUR/l", "Median EUR/l", "Min EUR/l", "Max EUR/l", "Stations"]], 100)),
+        st.note("Prices are EUR per litre. This is a pump-price indicator, separate from crude oil and refined-product futures. The current feeds provide a snapshot rather than a historical daily series; where station-level data is available, Min and Max show the open-station range. Tankerkönig's historical archive requires separate registered archive access."),
         st.source_note(f"{source}; current E5, E10 and diesel prices from open stations. Attribution: Tankerkönig / MTS-K."),
     ]
 
@@ -2035,7 +2038,7 @@ def section_eex_settlements(win: Window) -> List:
         Returns:
             List: Forward contract settlement tables, front-month history chart, and source note.
     """
-    tables, panels = [], []
+    tables, panels, tenor_frames = [], [], []
     for label, curve in cfg.EQ_EEX_OHLC_CURVES.items():
         try:
             strip = EQ.get_forward_curve(curve)
@@ -2049,14 +2052,31 @@ def section_eex_settlements(win: Window) -> List:
         chosen = pd.concat([strip[strip["Period"] == p].head(n) for p, n in cfg.EQ_FORWARD_STRIP.items()], ignore_index=True)
         if chosen.empty:
             continue
+        tenor = chosen[["Contract", "Period", "Start", "Settlement"]].copy()
+        tenor["Tenor"] = tenor["Contract"].astype(str) + " · " + tenor["Period"].astype(str)
+        tenor["Product"] = label
+        tenor_frames.append(tenor)
         near = strip.loc[strip["Period"] == "Month", "Settlement"]
         chosen["vs front month %"] = 100 * (chosen["Settlement"] / near.iloc[0] - 1) if not near.empty and near.iloc[0] else np.nan
         shown = _fmt_cols(chosen[["Contract", "Period", "Settlement", "vs front month %"]], {"Settlement": "{:,.2f}", "vs front month %": "{:+.1f}%"})
         tables += [st.note(f"<b>{label}</b>: latest available settlements by delivery contract"), st.build_table(shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 90))]
     if not panels:
         raise RuntimeError("no configured EEX Base/Peak settlement curves are available for this key")
+    tenor_chart = None
+    if tenor_frames:
+        tenor_data = pd.concat(tenor_frames, ignore_index=True).sort_values("Start")
+        tenor_chart = st.line_chart(
+            tenor_data, "Tenor", "Settlement", "Product", markers=True,
+            end_labels=False, title_y="EUR/MWh",
+        )
+        tenor_chart.update_xaxes(
+            categoryorder="array",
+            categoryarray=tenor_data["Tenor"].drop_duplicates().tolist(),
+            title_text="Delivery tenor",
+        )
     return [
-        st.heading("EEX Settlements", "German Base and Peak futures; current forward prices and settlement history"),
+        st.heading("EEX Settlements", "German Base and Peak futures; current tenor curves and settlement history"),
+        *(_chart_or_note(tenor_chart, "EexTenorCurves.png", height=390) if tenor_chart is not None else []),
         *tables,
         *_chart_or_note(st.multi_panel_chart(panels), "EqEexSettlementHistory.png", height=190 * len(panels) + 80),
         st.source_note("Energy Quantified EEX OHLC curves; latest listed settlements and continuous front-month history."),

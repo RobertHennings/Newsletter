@@ -37,6 +37,12 @@ class EsmaWeeklyHoldings:
     _STATIC_COLUMNS: ClassVar[dict[str, str]] = {
         "wp_refdt": "report_date",
         "wp_pubdt": "publication_datetime",
+        "tv_name": "trading_venue",
+        "tv_mic": "trading_venue_mic",
+        "wp_sts": "report_status",
+        "wp_vpcode": "venue_product_code",
+        "wp_cednm": "contract_name",
+        "wp_munit": "position_quantity_unit",
         "wp_refdt_0": "report_date",
         "wp_pubdt_0": "publication_datetime",
         "tv_name_0": "trading_venue",

@@ -1744,6 +1744,22 @@ class EnergyFundamentalsLoader(BaseLoader):
         if reports.empty:
             return pd.DataFrame(columns=columns)
         raw = reports.copy()
+        # Older ESMA CSV layouts omit the trailing ``_0`` suffix on static fields.
+        # The client normalizes both layouts, but retain these aliases for cached/custom frames.
+        for source, target in {
+            "wp_refdt": "report_date",
+            "wp_pubdt": "publication_datetime",
+            "tv_mic": "trading_venue_mic",
+            "tv_name": "trading_venue",
+            "wp_cednm": "contract_name",
+            "wp_vpcode": "venue_product_code",
+        }.items():
+            if target not in raw and source in raw:
+                raw[target] = raw[source]
+        if "contract_name" not in raw:
+            contract_fields = [column for column in raw.columns if str(column).startswith("wp_cednm")]
+            if contract_fields:
+                raw["contract_name"] = raw[contract_fields[0]]
         required = {"report_date", "contract_name"}
         if not required.issubset(raw.columns):
             raise ValueError(f"ESMA COT response missing fields: {sorted(required - set(raw.columns))}")
@@ -1753,6 +1769,12 @@ class EnergyFundamentalsLoader(BaseLoader):
         )
         contract_text = raw["contract_name"].fillna("").astype(str).str.lower()
         raw = raw[contract_text.str.contains("|".join(energy_terms), regex=True, na=False)].copy()
+        mic = raw.get("trading_venue_mic", pd.Series("", index=raw.index)).fillna("").astype(str).str.upper()
+        venue = raw.get("trading_venue", pd.Series("", index=raw.index)).fillna("").astype(str).str.upper()
+        # XEEE is the MIC for the European Energy Exchange. Include every energy
+        # contract reported by that venue, independent of the delivery country.
+        eex = mic.eq("XEEE") | venue.str.contains("EUROPEAN ENERGY EXCHANGE", regex=False)
+        raw = raw[eex].copy()
         if raw.empty:
             return pd.DataFrame(columns=columns)
 
@@ -2285,8 +2307,17 @@ class TankerkoenigLoader(BaseLoader):
             stats = response.get(key) or {}
             if stats.get("mean") is None or stats.get("median") is None:
                 continue
-            rows.append({"Fuel": label, "Mean EUR/l": float(stats["mean"]), "Median EUR/l": float(stats["median"]),
-                         "Stations": stats.get("count"), "Updated": timestamp})
+            minimum = stats.get("min", stats.get("minimum"))
+            maximum = stats.get("max", stats.get("maximum"))
+            rows.append({
+                "Fuel": label,
+                "Mean EUR/l": float(stats["mean"]),
+                "Median EUR/l": float(stats["median"]),
+                "Min EUR/l": float(minimum) if minimum is not None else np.nan,
+                "Max EUR/l": float(maximum) if maximum is not None else np.nan,
+                "Stations": stats.get("count"),
+                "Updated": timestamp,
+            })
         if not rows:
             raise RuntimeError("Tankerkoenig returned no fuel statistics")
         return pd.DataFrame(rows)
@@ -2335,6 +2366,7 @@ class InfraNodeFuelLoader(BaseLoader):
                 continue
             rows.append({
                 "Fuel": label, "Mean EUR/l": float(values.mean()), "Median EUR/l": float(values.median()),
+                "Min EUR/l": float(values.min()), "Max EUR/l": float(values.max()),
                 "Stations": int(len(values)), "Updated": retrieved, "City": city_name,
             })
         if not rows:
