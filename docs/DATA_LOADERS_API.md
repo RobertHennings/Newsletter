@@ -53,6 +53,9 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 - `CURVE_SPREADS` (default: `{'2s10s': ('2Y', '10Y'), '5s30s': ('5Y', '30Y'), '3m10y': ('3M', '10Y'`)
 - `ECB_CURVE_MATURITIES` (default: `['3M', '6M', '1Y', '2Y', '3Y', '5Y', '7Y', '10Y', '15Y', '20Y', '30Y']`)
 - `ECB_YIELD_CURVE_URL` (default: `https://data-api.ecb.europa.eu/service/data/YC/B.U2.EUR.4F.G_N_A.SV_C_`)
+- `ECB_CISS_URL` (default: `https://data-api.ecb.europa.eu/service/data/CISS/CISS.D.U2.Z0Z.4F.EC.SS_CIN.IDX`)
+
+`get_ecb_stress_indicator(years=5, url=None)` returns a daily `Date`, `CISS` frame for the ECB's euro-area New Composite Indicator of Systemic Stress; higher values indicate higher systemic stress.
 - `ECONOMIC_CALENDAR_URL` (default: `https://economic-calendar.tradingview.com/events`)
 - `EUREX_DELIVERABLE_BONDS_URL` (default: `https://www.eurex.com/resource/blob/2845860/f4985c36fead0455ec7e29334d`)
 - `EUREX_STATS_URL` (default: `https://www.eurex.com/ex-en/data/statistics/market-statistics-online`)
@@ -99,6 +102,7 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 - `POWER_FUNDAMENTALS_DAYS` (default: `60`)
 - `POWER_GENERATION_DAYS` (default: `14`)
 - `POWER_GENERATION_GROUPS` (default: `{'Wind': ['Wind onshore', 'Wind offshore'], 'Solar': ['Solar'], 'Hydro`)
+- `POWER_CAPACITY_TARGETS_GW` (2030 EEG/WindSeeG reference levels for German solar and wind)
 - `POWER_OUTLOOK_DAYS` (default: `4`)
 - `POWER_STATS_WINDOWS` (default: `[7, 30, 90]`)
 - `SPARK_HISTORY_DAYS` (default: `120`)
@@ -109,8 +113,14 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 | `get_day_ahead_prices(days_back: int = 2, days_ahead: int = 1) -> pandas.DataFrame` | Hourly day-ahead power prices (EUR/MWh) for the German bidding zone. |
 | `get_power_fundamentals(days: int \| None = None) -> pandas.DataFrame` | Hourly German price joined with load, wind+solar and residual load (GW). |
 | `get_power_generation(days: int \| None = None) -> pandas.DataFrame` | Daily average German net generation (GW) per technology group; long format. |
+| `get_installed_power_transition() -> pandas.DataFrame` | Monthly German solar, wind and battery installed capacity, with monthly net changes. Battery energy capacity is in GWh; generation capacity is in GW. |
+| `get_renewable_capture_prices(days: int = 30) -> pandas.DataFrame` | Wind and solar generation-weighted day-ahead capture prices and rates for the latest and prior windows. |
 | `get_power_outlook(days: int \| None = None) -> pandas.DataFrame` | Hourly forecast (GW) for German wind and solar generation, one request per day. |
 | `get_power_price_stats(price: pandas.DataFrame) -> pandas.DataFrame` | Day-ahead statistics over rolling windows: average, p10, p90, max, negative hours, hours > 200. |
+
+## TankerkoenigLoader
+
+Requires `TANKERKOENIG_API_KEY` in `.env`. `get_fuel_price_stats()` returns current national mean and median prices for Super E5, Super E10 and diesel; it is a snapshot, not historical price series.
 
 ## WeatherDataLoader
 
@@ -201,7 +211,7 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 | `get_forecast_error(zone: str \| None = None, days_back: int = 7) -> pandas.DataFrame` | Day-ahead forecast vs actual for wind and solar (MW, hourly): columns Wind fc, Wind act, Solar fc, Solar act. |
 | `get_imbalance_prices(zone: str \| None = None, days_back: int = 2) -> pandas.DataFrame` | Imbalance settlement prices (A85) of a control area: columns Time, Imbalance (EUR/MWh, mean of categories). |
 | `get_load_forecast(zone: str \| None = None, days_back: int = 1, days_ahead: int = 2) -> pandas.DataFrame` | Day-ahead total load forecast (MW) and, where published, actual load: columns Time, Forecast MW, Actual MW. |
-| `get_outages(zone: str \| None = None, min_mw: float \| None = None) -> pandas.DataFrame` | Generation unit unavailability (A80) overlapping the next ENTSOE_OUTAGE_DAYS_AHEAD days. |
+| `get_outages(zone: str \| None = None, min_mw: float \| None = None) -> pandas.DataFrame` | Production and generation unit unavailability (A77 and A80, TR 15.1.A&B&C&D) overlapping the next ENTSOE_OUTAGE_DAYS_AHEAD days. |
 | `get_wind_solar_forecast(zone: str \| None = None, days_back: int = 1, days_ahead: int = 2) -> pandas.DataFrame` | Day-ahead wind and solar generation forecast (MW): columns Time, Solar, Wind offshore, Wind onshore, Wind. |
 | `get_zone_price_comparison(zones: Sequence[str] \| None = None, days_back: int = 3, days_ahead: int = 1) -> pandas.DataFrame` | Hourly day-ahead prices of several zones side by side (index Time, one column per zone). |
 
@@ -264,13 +274,16 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 
 ## EnergyFundamentalsLoader
 
-US energy fundamentals: EIA weekly storage / inventories and CFTC managed-money positioning.
+US energy fundamentals: EIA weekly storage / inventories, CFTC managed-money positioning, and ESMA European energy-derivative positions.
 
 Settings (override with `Loader(NAME=value)` or take from config.py with `Loader.from_config(cfg)`):
 
 - `CFTC_HISTORY_YEARS` (default: `3`)
 - `CFTC_MARKETS` (default: `{'WTI (NYMEX)': 'WTI-PHYSICAL - NEW YORK MERCANTILE EXCHANGE', 'Brent `)
 - `CFTC_URL` (default: `https://publicreporting.cftc.gov/resource/72hh-3qpy.json`)
+- `ESMA_COT_ENERGY_TERMS` (default: common electricity, power, gas, oil, coal and emissions terms used to discover energy contracts)
+- `ESMA_COT_HISTORY_YEARS` (default: `3`)
+- `ESMA_COT_URL` (default: `https://registers.esma.europa.eu/solr/esma_registers_coder58/select`)
 - `EIA_BAND_YEARS` (default: `5`)
 - `EIA_SERIES` (default: `{'US Crude Stocks ex SPR': ('pet', 'WCESTUS1', 1000.0, 'mb'), 'Cushing`)
 - `EIA_URL` (default: `https://www.eia.gov/dnav/{area}/hist_xls/{series}w.xls`)
@@ -278,6 +291,7 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 | Method | Returns / description |
 |---|---|
 | `get_cftc_positioning(years: int \| None = None) -> pandas.DataFrame` | Managed-money positioning per market, weekly. |
+| `get_esma_energy_positioning(years: int \| None = None) -> pandas.DataFrame` | Weekly ESMA energy positions with financial and commercial net positions as a percentage of open interest. |
 | `get_eia_seasonal_band(label: str, years: int \| None = None) -> pandas.DataFrame` | Current year vs min / max / average of the previous `years` years by ISO week. |
 | `get_eia_series(label: str) -> pandas.Series` | Weekly EIA series (converted to its display unit), indexed by week-ending date. |
 | `get_eia_summary() -> pandas.DataFrame` | Latest weekly level, change vs previous week, and deviation from the 5-year average (same week). |

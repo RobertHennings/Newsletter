@@ -76,12 +76,13 @@ Built from the vendor documentation: GIE API manual v013, ENTSO-E RESTful API gu
 | ENTSO-E | `entsoe_accuracy` | Wind and solar forecast vs actual, bias and error by day | A69 vs A75 |
 | ENTSO-E | `entsoe_flows` | Physical cross-border flows, net position of the home zone | A11 |
 | ENTSO-E | `entsoe_imbalance` | Imbalance price vs day-ahead, premium/discount | A85 (control area) |
-| ENTSO-E | `entsoe_outages` | Unavailable generation by fuel, units above `ENTSOE_OUTAGE_MIN_MW` | A80 (may return a zip) |
+| ENTSO-E | `entsoe_outages` | Unavailable production and generation units above `ENTSOE_OUTAGE_MIN_MW` | A77 + A80 (may return paged zip files) |
 | Energy Quantified | `eq_forecasts` | Latest wind, solar, load, residual forecasts (needs a subscription for the curves) | instances / timeseries |
 | Energy Quantified | `eq_accuracy` | Day-ahead model forecast vs actual, bias and MAE | `instances.relative` + actuals |
 | Energy Quantified | `eq_futures` | Front-month history and forward strip (EEX power, TTF, EUA) | OHLC curves |
 | Rebase Grid | `rebase_grid` | Recent German day-ahead price, load, wind and solar actuals; simplified residual load and freshness | `/entities/{entity}/timeseries/{slug}/values` |
 | Energy Quantified | `epex_spot`, `eex_settlements`, `power_benchmarks` | Hourly EPEX prices, EEX Base/Peak settlements and historical price-return proxies | subscribed TIMESERIES and OHLC curves |
+| Tankerkönig | `fuel_prices` | Nationwide Super E5, Super E10 and diesel mean / median price snapshot | `/api/v4/stats` (requires `TANKERKOENIG_API_KEY`) |
 
 Tuning knobs, all in `config.py`: `GAS_STORAGE_REGIONS`, `LNG_REGIONS`, `GAS_OUTLOOK_TARGETS`, `ENTSOE_HOME_ZONE`,
 `ENTSOE_PRICE_ZONES`, `ENTSOE_CONTROL_AREAS`, `ENTSOE_FLOW_NEIGHBORS`, `ENTSOE_OUTAGE_MIN_MW`,

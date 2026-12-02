@@ -7,11 +7,12 @@ All data access lives in classes in `data_loading.py` (plus `NewsFeedClient` in 
 | `MarketDataLoader` | prices, performance, spreads, futures curves, volatility, correlation | Yahoo Finance |
 | `MacroDataLoader` | economic calendar, ECB curve, central bank rates, ratings, curve formations, credit spreads, Euribor, bond auctions, Eurex | TradingView, ECB, BIS, FRED, Wikipedia, Eurex |
 | `PowerDataLoader` | German day-ahead, generation, price drivers, clean spark spread, today's wind / solar forecast | Energy-Charts API |
+| `TankerkoenigLoader` (key) | Germany-wide E5, E10 and diesel price statistics | Tankerkönig / MTS-K |
 | `WeatherDataLoader` | seven-day wind / solar / temperature outlook for Germany | Open-Meteo |
 | `GasStorageLoader` (key) | EU and country gas storage, band, flows, utilisation, fill outlook; LNG send-out and tank fill | GIE AGSI+ and ALSI |
 | `EntsoeLoader` (key) | day-ahead prices by zone, load and wind / solar forecasts, forecast error, actual generation, cross-border flows, imbalance prices, outages | ENTSO-E |
 | `EnergyQuantifiedLoader` (key) | forecasts, time series, exchange front-month settlements, curve search | Energy Quantified |
-| `EnergyFundamentalsLoader` | EIA weekly inventories with 5-year bands, CFTC managed-money positioning | EIA, CFTC |
+| `EnergyFundamentalsLoader` | EIA weekly inventories with 5-year bands, CFTC managed-money positioning, ESMA European energy-derivative positions | EIA, CFTC, ESMA |
 | `NewsFeedClient` | RSS / Atom, FinNews, Trading Economics, Eurex events | feeds |
 
 Method reference: [DATA_LOADERS_API.md](DATA_LOADERS_API.md) (generated).

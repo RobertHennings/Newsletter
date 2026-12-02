@@ -35,6 +35,7 @@ ENABLED_SECTIONS = [
     "energy_prices",
     "energy_spreads",
     "energy_risk",
+    "ecb_stress",
     "curve_structure",
     "us_fundamentals",
     "gas_storage",
@@ -44,6 +45,8 @@ ENABLED_SECTIONS = [
     "power_fundamentals",
     "spark_spread",
     "power_generation",
+    "power_transition_capture",
+    "fuel_prices",
     "power_outlook",
     "entsoe_zones",
     "entsoe_forecasts",
@@ -503,6 +506,8 @@ POWER_GENERATION_GROUPS = {  # display group -> Energy-Charts production types
     "Gas": ["Fossil gas", "Fossil coal-derived gas"],
     "Other": ["Fossil oil", "Geothermal", "Waste", "Other"],
 }
+POWER_CAPACITY_TARGETS_GW = {"Solar": 215.0, "Wind onshore": 115.0, "Wind offshore": 30.0}
+POWER_CAPACITY_TARGET_YEAR = 2030
 
 # --- Energy analytics -------------------------------------------------------
 ANALYTICS_HISTORY_DAYS = 800  # Yahoo history used for volatility and range statistics
@@ -546,6 +551,12 @@ EIA_BAND_SERIES = [
 EIA_BAND_YEARS = 5
 # CFTC disaggregated futures-only report, managed money
 CFTC_URL = "https://publicreporting.cftc.gov/resource/72hh-3qpy.json"
+ESMA_COT_URL = "https://registers.esma.europa.eu/solr/esma_registers_coder58/select"
+ESMA_COT_HISTORY_YEARS = 3
+ESMA_COT_ENERGY_TERMS = [
+    "electricity", "power", "gas", "natural", "oil", "crude", "brent", "gasoil",
+    "diesel", "coal", "emission", "allowance", "carbon", "gasoline", "fuel",
+]
 CFTC_MARKETS = {
     "WTI (NYMEX)": "WTI-PHYSICAL - NEW YORK MERCANTILE EXCHANGE",
     "Brent (NYMEX)": "BRENT LAST DAY - NEW YORK MERCANTILE EXCHANGE",

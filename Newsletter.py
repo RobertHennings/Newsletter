@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Tuple
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
+from plotly.subplots import make_subplots
 from reportlab.lib.units import inch
 from reportlab.platypus import (
     CondPageBreak,
@@ -54,6 +55,7 @@ GAS = dl.GasStorageLoader.from_config(cfg)
 ENTSOE = dl.EntsoeLoader.from_config(cfg)
 EQ = dl.EnergyQuantifiedLoader.from_config(cfg)
 REBASE = dl.RebaseEnergyLoader.from_config(cfg)
+TANKERKOENIG = dl.TankerkoenigLoader.from_config(cfg)
 
 Window = Dict[str, Any]  # output of util.get_report_window
 
@@ -476,6 +478,97 @@ def section_power_generation(win: Window) -> List:
     ]
 
 
+def section_power_transition_capture(win: Window) -> List:
+    """German renewable build-out, battery growth and renewable capture-price performance.
+
+    Args:
+        win (Window): Report-window dictionary with the issue date and reporting period.
+
+    Returns:
+        List: Report flowables for capacity, storage and capture-price analysis.
+    """
+    installed = POWER.get_installed_power_transition()
+    latest = installed.iloc[-1]
+    target_date = pd.Timestamp(cfg.POWER_CAPACITY_TARGET_YEAR, 12, 31)
+    capacity_rows = []
+    plot = go.Figure()
+    colors = {"Solar": cfg.THEME["solar"], "Wind onshore": cfg.TEAL, "Wind offshore": cfg.NAVY}
+    for technology, capacity_col in (("Solar", "Solar (GW)"), ("Wind onshore", "Wind onshore (GW)"),
+                                     ("Wind offshore", "Wind offshore (GW)")):
+        series = installed[["Date", capacity_col]].dropna()
+        if series.empty:
+            continue
+        current_date = pd.Timestamp(series["Date"].iloc[-1])
+        current = float(series[capacity_col].iloc[-1])
+        prior = series[series["Date"] <= current_date - pd.DateOffset(years=1)]
+        addition_12m = current - float(prior[capacity_col].iloc[-1]) if not prior.empty else np.nan
+        target = cfg.POWER_CAPACITY_TARGETS_GW[technology]
+        months_remaining = max(1, (target_date.year - current_date.year) * 12 + target_date.month - current_date.month)
+        required_monthly = max(0.0, target - current) / months_remaining
+        actual_monthly = addition_12m / 12 if pd.notna(addition_12m) else np.nan
+        capacity_rows.append({"Technology": technology, "Installed GW": current, "12M net add GW": addition_12m,
+                              "Needed monthly GW": required_monthly,
+                              "Pace": "On track" if pd.notna(actual_monthly) and actual_monthly >= required_monthly else "Behind"})
+        plot.add_trace(go.Scatter(x=series["Date"], y=series[capacity_col], mode="lines", name=technology,
+                                  line={"color": colors[technology]}))
+        path_start = current_date.normalize()
+        plot.add_trace(go.Scatter(x=[path_start, target_date], y=[current, target], mode="lines",
+                                  name=f"{technology} path to {cfg.POWER_CAPACITY_TARGET_YEAR}",
+                                  line={"color": colors[technology], "dash": "dash"}, showlegend=False))
+    plot.update_layout(title="Installed renewable capacity and linear path to statutory 2030 targets",
+                       xaxis_title="Month", yaxis_title="GW", height=330, margin={"t": 45, "b": 35})
+    capacity_table = pd.DataFrame(capacity_rows)
+    if not capacity_table.empty:
+        capacity_table = _fmt_cols(capacity_table, {"Installed GW": "{:,.1f}", "12M net add GW": "{:+,.1f}",
+                                                    "Needed monthly GW": "{:,.2f}"})
+
+    battery_col = "Battery storage (GWh)"
+    battery = installed[battery_col].dropna() if battery_col in installed else pd.Series(dtype=float)
+    if len(battery) >= 2:
+        battery_change = battery.iloc[-1] - battery.iloc[max(0, len(battery) - 13)]
+        battery_note = f"Battery energy capacity: {battery.iloc[-1]:,.1f} GWh; 12-month change {battery_change:+,.1f} GWh."
+    elif len(battery):
+        battery_note = f"Battery energy capacity: {battery.iloc[-1]:,.1f} GWh (history not yet sufficient for a 12-month comparison)."
+    else:
+        battery_note = "Battery energy capacity is not present in the latest Energy-Charts response."
+
+    capture = POWER.get_renewable_capture_prices()
+    capture_shown = _fmt_cols(capture, {"Capture EUR/MWh": "{:,.1f}", "Spot avg EUR/MWh": "{:,.1f}",
+                                        "Capture rate %": "{:,.0f}%", "Prior capture rate %": "{:,.0f}%",
+                                        "Rate change pp": "{:+,.1f}"})
+    capture_note = "Capture rate below 100% means generation earned less than the unweighted day-ahead average."
+    return [
+        st.heading("Power: Transition & Capture", "German build-out pace, storage and renewable market value"),
+        *_chart_or_note(plot, "PowerCapacityTargets.png", height=370),
+        st.build_table(capacity_table, st.table_style_eurex_events, col_widths=_equal_widths(capacity_table, 90)),
+        *st.bullets([battery_note]),
+        st.note(f"<b>Renewable capture prices:</b> generation-weighted day-ahead price for the latest 30 days, alongside the prior 30 days. {capture_note}"),
+        st.build_table(capture_shown, st.table_style_eurex_events, col_widths=_equal_widths(capture_shown, 85)),
+        st.source_note("Energy-Charts / Fraunhofer ISE (installed capacity and power data, CC BY 4.0); 2030 targets from EEG / WindSeeG."),
+    ]
+
+
+def section_fuel_prices(win: Window) -> List:
+    """Current German average and median pump prices for E5, E10 and diesel.
+
+    Args:
+        win (Window): Report-window dictionary with the issue date and reporting period.
+
+    Returns:
+        List: Report flowables for current nationwide pump-price statistics.
+    """
+    prices = TANKERKOENIG.get_fuel_price_stats()
+    shown = _fmt_cols(prices, {"Mean EUR/l": "{:,.3f}", "Median EUR/l": "{:,.3f}", "Stations": "{:,.0f}"})
+    as_of = pd.Timestamp(prices["Updated"].iloc[0]).strftime("%d %b %Y, %H:%M %Z") if prices["Updated"].notna().any() else "latest reported snapshot"
+    return [
+        st.heading("German Fuel Prices", f"Current nationwide pump price snapshot · {as_of}"),
+        st.build_table(shown[["Fuel", "Mean EUR/l", "Median EUR/l", "Stations"]],
+                       st.table_style_eurex_events, col_widths=_equal_widths(shown[["Fuel", "Mean EUR/l", "Median EUR/l", "Stations"]], 100)),
+        st.note("Prices are EUR per litre. This is a pump-price indicator, separate from crude oil and refined-product futures; the API provides a live snapshot, not historical daily averages."),
+        st.source_note("Tankerkönig / Markttransparenzstelle für Kraftstoffe (MTS-K); nationwide E5, E10 and diesel price statistics. Attribution: Tankerkönig."),
+    ]
+
+
 def _fmt_cols(df: pd.DataFrame, spec: Dict[str, str]) -> pd.DataFrame:
     """Return a copy of df with the given columns formatted as strings (spec: column -> format string).
 
@@ -749,12 +842,76 @@ def section_positioning(win: Window) -> List:
                 height=200 + 190 * len(panels),
             ),
         ]
-    return out + [
+    out += [
         st.source_note(
             "CFTC Commitments of Traders (Tuesday positions, published Friday). Percentile ranks the net position within the last 3 years; "
             "extremes (below 10 or above 90) often precede squeezes or liquidation."
         )
     ]
+    try:
+        esma = FUNDAMENTALS.get_esma_energy_positioning()
+        if esma.empty:
+            out += [
+                st.heading("European Energy Positioning (ESMA)", "Weekly position reports across energy derivatives"),
+                st.note("The ESMA endpoint returned no matching energy-contract observations for the configured history."),
+            ]
+        else:
+            summary_rows = []
+            markets = esma["Market"].drop_duplicates().tolist()
+            nrows = len(markets)
+            fig = make_subplots(
+                rows=nrows, cols=1, shared_xaxes=True, vertical_spacing=min(0.025, 0.25 / max(1, nrows)),
+                subplot_titles=markets,
+            )
+            for row_no, market in enumerate(markets, start=1):
+                g = esma[esma["Market"] == market].sort_values("Date")
+                latest = g.iloc[-1]
+                q20, q80 = g["Financial Net % OI"].quantile([0.20, 0.80])
+                pctile = (g["Financial Net % OI"] <= latest["Financial Net % OI"]).mean() * 100
+                prior = g[g["Date"] < latest["Date"]]
+                week_change = latest["Financial Net % OI"] - prior.iloc[-1]["Financial Net % OI"] if not prior.empty else np.nan
+                summary_rows.append({
+                    "Contract": latest["Contract"], "MIC": latest["MIC"], "As of": latest["Date"].strftime("%d %b %Y"),
+                    "Fin. net % OI": latest["Financial Net % OI"], "w/w pp": week_change,
+                    "20th pct. % OI": q20, "80th pct. % OI": q80, "History pctile": pctile,
+                    "Commercial net % OI": latest["Commercial Net % OI"],
+                })
+                x = [g["Date"].iloc[0], g["Date"].iloc[-1]]
+                fig.add_trace(go.Scatter(x=x, y=[q20, q20], mode="lines", line={"color": "#9aa6b2", "dash": "dot", "width": 1},
+                                         name="20th historic percentile", showlegend=row_no == 1, hoverinfo="skip"), row=row_no, col=1)
+                fig.add_trace(go.Scatter(x=x, y=[q80, q80], mode="lines", line={"color": "#9aa6b2", "dash": "dot", "width": 1},
+                                         name="80th historic percentile", showlegend=row_no == 1, hoverinfo="skip"), row=row_no, col=1)
+                fig.add_trace(go.Scatter(x=g["Date"], y=g["Financial Net % OI"], mode="lines",
+                                         line={"color": cfg.NAVY, "width": 1.8}, name="Financial net % OI",
+                                         showlegend=row_no == 1), row=row_no, col=1)
+                fig.add_trace(go.Scatter(x=[latest["Date"]], y=[latest["Financial Net % OI"]], mode="markers",
+                                         marker={"color": cfg.TEAL, "size": 7}, name="Latest",
+                                         showlegend=row_no == 1), row=row_no, col=1)
+                fig.update_yaxes(title_text="% OI", row=row_no, col=1, zeroline=True)
+            fig.update_layout(
+                height=max(430, 175 * nrows), template="plotly_white", margin={"t": 55, "b": 35, "l": 65, "r": 20},
+                title="Financial non-risk-reducing net positions; dotted lines show 20th / 80th percentiles of available history",
+                legend={"orientation": "h", "y": 1.02, "x": 0},
+            )
+            summary = pd.DataFrame(summary_rows)
+            shown_esma = _fmt_cols(summary, {
+                "Fin. net % OI": "{:+.1f}%", "w/w pp": "{:+.1f}",
+                "20th pct. % OI": "{:+.1f}%", "80th pct. % OI": "{:+.1f}%",
+                "History pctile": "{:.0f}", "Commercial net % OI": "{:+.1f}%",
+            })
+            out += [
+                st.heading("European Energy Positioning (ESMA)", "Current financial positioning against each contract's historical range"),
+                st.build_table(shown_esma, st.table_style_eurex_events, col_widths=_equal_widths(shown_esma, 150)),
+                *_chart_or_note(fig, "ESMAEnergyCOT.png", height=max(430, 175 * nrows)),
+                st.note("Net positions are financial long minus short as a percentage of open interest, using the ESMA ‘Other’ (non-risk-reducing) classification. Dotted benchmarks are each contract's 20th and 80th percentiles over the requested history window (up to three years; the ESMA feed may have less history for some contracts). ESMA reports cover eligible published contracts; positioning is context, not a directional signal."),
+                st.source_note("ESMA Commodity Derivatives Weekly Position Reporting System (MiFID II Article 58); weekly positions are published Thursday and usually refer to the prior week."),
+            ]
+    except Exception as exc:  # noqa: BLE001 - preserve the established CFTC panel if ESMA is unavailable
+        out += [
+            st.heading("European Energy Positioning (ESMA)"),
+            st.note(f"ESMA energy positions could not be loaded: {type(exc).__name__}: {exc}"),
+        ]
+    return out
 
 
 def section_power_fundamentals(win: Window) -> List:
@@ -1658,7 +1815,7 @@ def section_entsoe_outages(win: Window) -> List:
             ]
         ),
         st.source_note(
-            "ENTSO-E Transparency Platform (A80 generation unavailability, REMIT-type urgent market messages)."
+            "ENTSO-E Transparency Platform, TR 15.1.A&B&C&D (A77 production and A80 generation unit unavailability)."
         ),
     ]
 
@@ -2137,6 +2294,40 @@ def section_yield_curve(win: Window) -> List:
     ]
 
 
+def section_ecb_stress(win: Window) -> List:
+    """Chart the ECB's daily euro-area Composite Indicator of Systemic Stress.
+
+        Args:
+            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+
+        Returns:
+            List: Flowables containing the current reading, recent change, and history chart.
+    """
+    history = MACRO.get_ecb_stress_indicator()
+    recent = history.tail(260).copy()
+    latest = history.iloc[-1]
+    prior = history[history["Date"] <= latest["Date"] - pd.Timedelta(days=30)]
+    month_change = latest["CISS"] - prior.iloc[-1]["CISS"] if not prior.empty else float("nan")
+    percentile = (history.tail(260)["CISS"] <= latest["CISS"]).mean() * 100
+    chart = recent.rename(columns={"CISS": "Systemic Stress"})
+    fig = st.line_chart(
+        chart, "Date", "Systemic Stress", None, end_labels=False, title_y="Index (0–1)"
+    )
+    summary = pd.DataFrame([{
+        "Latest date": latest["Date"].strftime("%d %b %Y"),
+        "CISS": f"{latest['CISS']:.3f}",
+        "1M change": f"{month_change:+.3f}" if pd.notna(month_change) else "n/a",
+        "1Y percentile": f"{percentile:.0f}",
+    }])
+    return [
+        st.heading("ECB Systemic Stress (CISS)", "Daily euro-area financial-market stress indicator"),
+        st.build_table(summary, st.table_style_eurex_events),
+        *_chart_or_note(fig, "ECBSystemicStress.png"),
+        st.note("Higher CISS readings indicate greater joint stress across financial intermediaries, money, equity, bond and FX markets. The percentile compares the latest reading with roughly one year of observations."),
+        st.source_note("ECB Data Portal, New Composite Indicator of Systemic Stress (CISS), euro area, daily. Updated with the previous day's data."),
+    ]
+
+
 def section_bund_futures(win: Window) -> List:
     """German curve: Bund / Schatz / Bobl futures (MarketWatch) or, by default, government bond ETF proxies (Yahoo).
 
@@ -2305,7 +2496,10 @@ SECTION_BUILDERS: Dict[str, Tuple[str, Callable[[Window], List]]] = {
     "energy_spreads": ("Energy Spreads", section_energy_spreads),
     "power_dayahead": ("Power: German Day-Ahead", section_power_dayahead),
     "power_generation": ("Power: German Generation Mix", section_power_generation),
+    "power_transition_capture": ("Power: Transition & Capture", section_power_transition_capture),
+    "fuel_prices": ("German Fuel Prices", section_fuel_prices),
     "energy_risk": ("Risk Monitor & Correlations", section_energy_risk),
+    "ecb_stress": ("ECB Systemic Stress (CISS)", section_ecb_stress),
     "curve_structure": ("Forward Curves & Term Structure", section_curve_structure),
     "us_fundamentals": ("US Fundamentals (EIA)", section_us_fundamentals),
     "positioning": ("Positioning (CFTC)", section_positioning),

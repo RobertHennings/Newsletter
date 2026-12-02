@@ -791,6 +791,7 @@ class MacroDataLoader(BaseLoader):
     }
     ECB_CURVE_MATURITIES = ["3M", "6M", "1Y", "2Y", "3Y", "5Y", "7Y", "10Y", "15Y", "20Y", "30Y"]
     ECB_YIELD_CURVE_URL = "https://data-api.ecb.europa.eu/service/data/YC/B.U2.EUR.4F.G_N_A.SV_C_YM"
+    ECB_CISS_URL = "https://data-api.ecb.europa.eu/service/data/CISS/CISS.D.U2.Z0Z.4F.EC.SS_CIN.IDX"
     ECONOMIC_CALENDAR_URL = "https://economic-calendar.tradingview.com/events"
     EUREX_DELIVERABLE_BONDS_URL = "https://www.eurex.com/resource/blob/2845860/f4985c36fead0455ec7e29334d7279c1/data/deliverable-bonds-and-conversion-factors.csv"
     EUREX_STATS_URL = "https://www.eurex.com/ex-en/data/statistics/market-statistics-online"
@@ -1139,6 +1140,39 @@ class MacroDataLoader(BaseLoader):
         long = wide.reset_index().melt(id_vars="Gov. Bond Maturity", var_name="T Comp", value_name="Gov. Bond Yield")
         return (wide, long)
 
+    @cached
+    def get_ecb_stress_indicator(self, years: int = 5, url: Optional[str] = None) -> pd.DataFrame:
+        """Daily euro-area New Composite Indicator of Systemic Stress (CISS) from the ECB.
+
+            The indicator combines stress measures across financial intermediaries, money,
+            equity, bond and foreign-exchange markets. Higher values indicate greater
+            systemic stress; the series is an indicator, not a forecast.
+
+            Args:
+                years (int, optional): Number of trailing calendar years to retrieve. Defaults to 5.
+                url (Optional[str], optional): ECB SDMX series URL override. Defaults to None.
+
+            Returns:
+                pd.DataFrame: Sorted observations with Date and CISS columns (index range 0–1).
+            """
+        if years <= 0:
+            raise ValueError("years must be positive")
+        if url is None:
+            url = self.ECB_CISS_URL
+        start = (pd.Timestamp.now().normalize() - pd.DateOffset(years=years)).strftime("%Y-%m-%d")
+        raw = self.read_csv_url(f"{url}?startPeriod={start}&format=csvdata")
+        if not {"TIME_PERIOD", "OBS_VALUE"}.issubset(raw.columns):
+            raise ValueError("ECB CISS response is missing TIME_PERIOD or OBS_VALUE")
+        out = raw[["TIME_PERIOD", "OBS_VALUE"]].rename(
+            columns={"TIME_PERIOD": "Date", "OBS_VALUE": "CISS"}
+        )
+        out["Date"] = pd.to_datetime(out["Date"], errors="coerce")
+        out["CISS"] = pd.to_numeric(out["CISS"], errors="coerce")
+        out = out.dropna().sort_values("Date").reset_index(drop=True)
+        if out.empty:
+            raise ValueError("ECB CISS returned no valid observations")
+        return out
+
     def get_market_watch_data(
         self,
         symbol: str,
@@ -1324,6 +1358,89 @@ class PowerDataLoader(BaseLoader):
         return daily.round(1).reset_index(names="Date").melt("Date", var_name="Technology", value_name="GW")
 
     @cached
+    def get_installed_power_transition(self) -> pd.DataFrame:
+        """Monthly German wind, solar and battery capacity from Energy-Charts.
+
+        Wind and solar capacities are reported in GW; battery energy capacity is in GWh.
+
+        Returns:
+            pd.DataFrame: Monthly observations with `Date`, technology capacity and monthly net changes.
+        """
+        data = self._energy_charts("installed_power", country=self.POWER_COUNTRY, time_step="monthly")
+        dates = pd.to_datetime(data["time"], format="mixed")
+        raw = {str(item["name"]).strip().casefold(): pd.Series(item["data"], index=dates, dtype="float")
+               for item in (data.get("production_types") or [])}
+
+        def find_series(*names: str) -> pd.Series:
+            for name in names:
+                if name.casefold() in raw:
+                    return raw[name.casefold()]
+            if any("battery" in key or "batteriespeicher" in key for key in raw):
+                for key, series in raw.items():
+                    if "battery" in key or "batteriespeicher" in key:
+                        if any("battery" in name.casefold() or "batterie" in name.casefold() for name in names):
+                            return series
+            return pd.Series(np.nan, index=dates, dtype="float")
+
+        solar = find_series("Solar", "Photovoltaics")
+        wind_onshore = find_series("Wind onshore")
+        wind_offshore = find_series("Wind offshore")
+        battery = find_series("Battery storage", "Batteriespeicher (Kapazität)", "Battery storage capacity")
+        out = pd.DataFrame({
+            "Solar (GW)": solar,
+            "Wind onshore (GW)": wind_onshore,
+            "Wind offshore (GW)": wind_offshore,
+            "Battery storage (GWh)": battery,
+        })
+        for col in ("Solar (GW)", "Wind onshore (GW)", "Wind offshore (GW)", "Battery storage (GWh)"):
+            out[col.replace(" (", " monthly net (", 1)] = out[col].diff()
+        out.index.name = "Date"
+        return out.dropna(how="all").reset_index()
+
+    @cached
+    def get_renewable_capture_prices(self, days: int = 30) -> pd.DataFrame:
+        """Wind and solar day-ahead capture prices and rates for the latest and prior windows.
+
+        Capture price is the generation-weighted day-ahead price; capture rate is capture price divided by
+        the unweighted average spot price in the same window.
+
+        Args:
+            days (int): Number of days in each comparison window.
+
+        Returns:
+            pd.DataFrame: One row per technology with capture prices, spot prices and capture rates.
+        """
+        now = pd.Timestamp.now().normalize()
+        start = (now - pd.Timedelta(days=days * 2)).strftime("%Y-%m-%d")
+        end = now.strftime("%Y-%m-%d")
+        data = self._energy_charts("public_power", country=self.POWER_COUNTRY, start=start, end=end)
+        idx = pd.to_datetime(data["unix_seconds"], unit="s", utc=True).tz_convert(self.TIMEZONE).tz_localize(None)
+        raw = {item["name"]: pd.Series(item["data"], index=idx, dtype="float")
+               for item in data.get("production_types", [])}
+        generation = {
+            "Wind": sum((raw[n] for n in ("Wind onshore", "Wind offshore") if n in raw), start=pd.Series(0.0, index=idx)),
+            "Solar": raw.get("Solar", pd.Series(np.nan, index=idx)),
+        }
+        price = self.get_day_ahead_prices(days_back=days * 2, days_ahead=0).set_index("Time")["Price"]
+        current_start = now - pd.Timedelta(days=days)
+        windows = {"Latest": (current_start, now), "Prior": (now - pd.Timedelta(days=days * 2), current_start)}
+        rows = []
+        for technology, series in generation.items():
+            gen_hourly = series.resample("h").mean()
+            frame = pd.concat([gen_hourly.rename("Generation"), price.rename("Price")], axis=1).dropna()
+            vals = {}
+            for label, (lo, hi) in windows.items():
+                part = frame[(frame.index >= lo) & (frame.index < hi) & (frame["Generation"] > 0)]
+                capture = (part["Generation"] * part["Price"]).sum() / part["Generation"].sum() if not part.empty else np.nan
+                spot = part["Price"].mean() if not part.empty else np.nan
+                vals[label] = (capture, spot, capture / spot * 100 if spot else np.nan)
+            latest, prior = vals["Latest"], vals["Prior"]
+            rows.append({"Technology": technology, "Capture EUR/MWh": latest[0], "Spot avg EUR/MWh": latest[1],
+                         "Capture rate %": latest[2], "Prior capture rate %": prior[2],
+                         "Rate change pp": latest[2] - prior[2]})
+        return pd.DataFrame(rows)
+
+    @cached
     def get_power_fundamentals(self, days: Optional[int] = None) -> pd.DataFrame:
         """Hourly German price joined with load, wind+solar and residual load (GW).
 
@@ -1464,6 +1581,12 @@ class EnergyFundamentalsLoader(BaseLoader):
         "NY Harbor ULSD": "NY HARBOR ULSD - NEW YORK MERCANTILE EXCHANGE",
     }
     CFTC_URL = "https://publicreporting.cftc.gov/resource/72hh-3qpy.json"
+    ESMA_COT_URL = "https://registers.esma.europa.eu/solr/esma_registers_coder58/select"
+    ESMA_COT_HISTORY_YEARS = 3
+    ESMA_COT_ENERGY_TERMS = [
+        "electricity", "power", "gas", "natural", "oil", "crude", "brent", "gasoil",
+        "diesel", "coal", "emission", "allowance", "carbon", "gasoline", "fuel",
+    ]
     EIA_BAND_YEARS = 5
     EIA_SERIES = {
         "US Crude Stocks ex SPR": ("pet", "WCESTUS1", 1000.0, "mb"),
@@ -1566,6 +1689,98 @@ class EnergyFundamentalsLoader(BaseLoader):
         out["Net"] = out["Long"] - out["Short"]
         out["Net % OI"] = out["Net"] / out["Open Interest"] * 100
         return out
+
+    @cached
+    def get_esma_energy_positioning(self, years: Optional[int] = None) -> pd.DataFrame:
+        """Fetch ESMA weekly energy-derivative positions and derive financial and commercial net % open interest.
+
+            Queries the ESMA Commodity Derivatives Weekly Position Reporting Solr endpoint. It selects
+            reports classified as "Other" (positions not reported as risk-reducing commercial activity),
+            then sums investment firms, investment funds and other financial institutions into a financial
+            positioning measure. Contract matching is performed by broad energy-related name terms.
+
+            Args:
+                years (Optional[int], optional): Trailing calendar years of weekly history. Defaults to None,
+                    which uses ESMA_COT_HISTORY_YEARS.
+
+            Returns:
+                pd.DataFrame: Weekly rows with Date, Market, MIC, Venue, Contract, Code, Financial Net % OI,
+                    Commercial Net % OI and Operator Net % OI.
+            """
+        if years is None:
+            years = self.ESMA_COT_HISTORY_YEARS
+        if years <= 0:
+            raise ValueError("years must be positive")
+        since = (pd.Timestamp.now().normalize() - pd.DateOffset(years=years)).strftime("%Y-%m-%dT00:00:00Z")
+        terms = getattr(self, "ESMA_COT_ENERGY_TERMS", self.ESMA_COT_ENERGY_TERMS)
+        term_query = " OR ".join(str(term).replace('"', "") for term in terms)
+        query = (
+            f"wp_refdt:[{since} TO *] AND wp_pos_name:Other "
+            f"AND wp_cednm:({term_query})"
+        )
+        page_size, start, docs = 5000, 0, []
+        while True:
+            response = self.http_get(
+                self.ESMA_COT_URL,
+                params={"q": query, "rows": page_size, "start": start, "wt": "json", "sort": "wp_refdt asc"},
+            ).json()
+            result = response.get("response", {})
+            page = result.get("docs", [])
+            if not page:
+                break
+            docs.extend(page)
+            start += len(page)
+            if start >= int(result.get("numFound", start)) or len(page) < page_size:
+                break
+        columns = [
+            "Date", "Market", "MIC", "Venue", "Contract", "Code",
+            "Financial Net % OI", "Commercial Net % OI", "Operator Net % OI",
+        ]
+        if not docs:
+            return pd.DataFrame(columns=columns)
+        raw = pd.DataFrame(docs)
+        required = {"wp_refdt", "wp_cednm", "wp_pos_cat"}
+        if not required.issubset(raw.columns):
+            raise ValueError(f"ESMA COT response missing fields: {sorted(required - set(raw.columns))}")
+        raw["_category"] = raw["wp_pos_cat"].astype(str).str.lower()
+        raw = raw[raw["_category"].str.contains("percentage", na=False)].copy()
+        if raw.empty:
+            return pd.DataFrame(columns=columns)
+
+        def net_for(prefixes: Sequence[str]) -> pd.Series:
+            """Sum long-minus-short percentages for the requested trader classes."""
+            net = pd.Series(0.0, index=raw.index)
+            for prefix in prefixes:
+                long_col, short_col = f"wp_{prefix}_lo", f"wp_{prefix}_sh"
+                if long_col in raw:
+                    net += pd.to_numeric(raw[long_col], errors="coerce").fillna(0.0)
+                if short_col in raw:
+                    net -= pd.to_numeric(raw[short_col], errors="coerce").fillna(0.0)
+            return net
+
+        out = pd.DataFrame(index=raw.index)
+        out["Date"] = pd.to_datetime(raw["wp_refdt"], errors="coerce", utc=True).dt.tz_localize(None)
+        out["MIC"] = raw.get("tv_mic", "").fillna("") if isinstance(raw.get("tv_mic", ""), pd.Series) else ""
+        out["Venue"] = raw.get("tv_name", "").fillna("") if isinstance(raw.get("tv_name", ""), pd.Series) else ""
+        out["Contract"] = raw["wp_cednm"].fillna("").astype(str)
+        out["Code"] = raw.get("wp_vpcode", "").fillna("") if isinstance(raw.get("wp_vpcode", ""), pd.Series) else ""
+        out["Market"] = out.apply(
+            lambda row: row["Contract"] + " (" + ", ".join(
+                value for value in (row["Code"], row["MIC"]) if value
+            ) + ")" if row["Code"] or row["MIC"] else row["Contract"],
+            axis=1,
+        )
+        out["Financial Net % OI"] = net_for(("ifi", "ifu", "oth"))
+        out["Commercial Net % OI"] = net_for(("com",))
+        out["Operator Net % OI"] = net_for(("ope",))
+        out = out.dropna(subset=["Date"])
+        # An amended publication supersedes the older row for the same report date and contract.
+        if "wp_pubdt" in raw:
+            out["_published"] = pd.to_datetime(raw.loc[out.index, "wp_pubdt"], errors="coerce", utc=True)
+        else:
+            out["_published"] = pd.NaT
+        out = out.sort_values("_published").drop_duplicates(["Date", "Market"], keep="last")
+        return out[columns].sort_values(["Market", "Date"]).reset_index(drop=True)
 
     def get_positioning_summary(self, pos: pd.DataFrame) -> pd.DataFrame:
         """Latest managed-money net position, week-on-week change and 3-year percentile per market.
@@ -2038,6 +2253,35 @@ class GasStorageLoader(BaseLoader):
 # ----------------------------------------------------------------------------
 # ENTSO-E Transparency Platform (API key required)
 # ----------------------------------------------------------------------------
+class TankerkoenigLoader(BaseLoader):
+    """Germany-wide gasoline and diesel price statistics from Tankerkönig."""
+
+    API_KEY_ENV = "TANKERKOENIG_API_KEY"
+    STATS_URL = "https://creativecommons.tankerkoenig.de/api/v4/stats"
+
+    @cached
+    def get_fuel_price_stats(self) -> pd.DataFrame:
+        """Current German mean and median pump prices for Super E5, Super E10 and diesel.
+
+        Returns:
+            pd.DataFrame: Fuel, mean and median price in EUR/litre, reporting station count, and timestamp.
+        """
+        response = self.http_get(self.STATS_URL, params={"apikey": self._api_key()}).json()
+        if response.get("ok") is False:
+            raise RuntimeError(f"Tankerkoenig returned an error: {response.get('message', 'unknown error')}")
+        timestamp = response.get("timestamp")
+        rows = []
+        for key, label in (("E5", "Super E5"), ("E10", "Super E10"), ("Diesel", "Diesel")):
+            stats = response.get(key) or {}
+            if stats.get("mean") is None or stats.get("median") is None:
+                continue
+            rows.append({"Fuel": label, "Mean EUR/l": float(stats["mean"]), "Median EUR/l": float(stats["median"]),
+                         "Stations": stats.get("count"), "Updated": timestamp})
+        if not rows:
+            raise RuntimeError("Tankerkoenig returned no fuel statistics")
+        return pd.DataFrame(rows)
+
+
 class EntsoeLoader(BaseLoader):
     """ENTSO-E Transparency Platform REST API (https://web-api.tp.entsoe.eu/api), one XML endpoint for everything.
 
@@ -2459,7 +2703,7 @@ class EntsoeLoader(BaseLoader):
 
     # -- outages ----------------------------------------------------------------------------------------------
     def get_outages(self, zone: Optional[str] = None, min_mw: Optional[float] = None) -> pd.DataFrame:
-        """Generation unit unavailability (A80) overlapping the next ENTSOE_OUTAGE_DAYS_AHEAD days.
+        """Production and generation unit unavailability (A77 and A80) over the configured forward window.
 
             Columns: Unit, Type, Nominal MW, Unavailable MW, Start, End, Planned (True for planned maintenance).
             Cancelled documents are dropped; the largest outages come first.
@@ -2472,11 +2716,26 @@ class EntsoeLoader(BaseLoader):
                 pd.DataFrame: DataFrame containing the values and columns described above.
         """
         min_mw = self.ENTSOE_OUTAGE_MIN_MW if min_mw is None else min_mw
-        roots = self._roots(
-            documentType="A80",
-            biddingZone_Domain=self._eic(zone),
-            **self._window(0, self.ENTSOE_OUTAGE_DAYS_AHEAD),
-        )
+        roots: List[ET.Element] = []
+        for document_type in ("A77", "A80"):
+            offset = 0
+            while True:
+                try:
+                    page = self._roots(
+                        documentType=document_type,
+                        biddingZone_Domain=self._eic(zone),
+                        offset=offset,
+                        **self._window(0, self.ENTSOE_OUTAGE_DAYS_AHEAD),
+                    )
+                except RuntimeError as exc:
+                    if "No matching data" in str(exc):
+                        break
+                    raise
+                roots.extend(page)
+                # ENTSO-E outage responses are paged in batches of 200 documents.
+                if len(page) < 200:
+                    break
+                offset += 200
         rows: List[dict] = []
         for root in roots:
             status = next((c.text for el in root.iter() if self._strip_ns(el.tag) == "docStatus" for c in el), "")
@@ -2484,32 +2743,57 @@ class EntsoeLoader(BaseLoader):
                 continue
             for ts in (el for el in root.iter() if self._strip_ns(el.tag) == "TimeSeries"):
                 flat: Dict[str, str] = {}
-                for el in ts.iter():  # first occurrence of each tag wins
-                    flat.setdefault(self._strip_ns(el.tag), (el.text or "").strip())
-                nominal = float(flat.get("nominalP") or "nan")
+                for el in ts.iter():  # retain qualified leaf names; resource records contain nested fields
+                    key = self._strip_ns(el.tag)
+                    value = (el.text or "").strip()
+                    if value:
+                        flat.setdefault(key, value)
+                # The 15.1 schema has appeared both with nested master-data fields and
+                # with flattened dotted IEC element names, depending on document version.
+                nominal_text = next(
+                    (flat[k] for k in (
+                        "nominalP",
+                        "Production_RegisteredResource.pSRType.powerSystemResources.nominalP",
+                        "production_RegisteredResource.pSRType.powerSystemResources.nominalP",
+                    ) if flat.get(k)),
+                    "nan",
+                )
+                nominal = float(nominal_text)
                 avail = float(flat.get("quantity") or 0.0)
+                unit = next(
+                    (flat[k] for k in (
+                        "Production_RegisteredResource.name",
+                        "production_RegisteredResource.name",
+                        "name",
+                        "production_RegisteredResource.mRID",
+                    ) if flat.get(k)),
+                    "",
+                )
+                psr_type = next(
+                    (flat[k] for k in ("psrType", "production_RegisteredResource.pSRType.psrType") if flat.get(k)),
+                    "",
+                )
 
-                def local(key: str) -> Any:
-                    """Local-time timestamp of an ISO element, NaT when missing.
-
-                        Args:
-                            key (str): Value used to control or describe key for this operation.
-
-                        Returns:
-                            Any: Any: Result described above.
-                    """
-                    return (
-                        pd.Timestamp(flat[key]).tz_convert(self.TIMEZONE).tz_localize(None) if flat.get(key) else pd.NaT
-                    )
+                def outage_time(date_key: str, time_key: str, fallback: str) -> Any:
+                    """Combine the date and time fields used by TR 15.1 records."""
+                    if flat.get(date_key) and flat.get(time_key):
+                        stamp = pd.Timestamp(f"{flat[date_key]}T{flat[time_key]}")
+                    elif flat.get(fallback):
+                        stamp = pd.Timestamp(flat[fallback])
+                    else:
+                        return pd.NaT
+                    if stamp.tzinfo is None:
+                        stamp = stamp.tz_localize("UTC")
+                    return stamp.tz_convert(self.TIMEZONE).tz_localize(None)
 
                 rows.append(
                     {
-                        "Unit": flat.get("Production_RegisteredResource.name") or flat.get("name", ""),
-                        "Type": self.ENTSOE_PSR_NAMES.get(flat.get("psrType", ""), flat.get("psrType", "")),
+                        "Unit": unit,
+                        "Type": self.ENTSOE_PSR_NAMES.get(psr_type, psr_type or "Unknown"),
                         "Nominal MW": nominal,
                         "Unavailable MW": nominal - avail,
-                        "Start": local("start"),
-                        "End": local("end"),
+                        "Start": outage_time("start_DateAndOrTime.date", "start_DateAndOrTime.time", "start"),
+                        "End": outage_time("end_DateAndOrTime.date", "end_DateAndOrTime.time", "end"),
                         "Planned": flat.get("businessType") == "A53",
                     }
                 )

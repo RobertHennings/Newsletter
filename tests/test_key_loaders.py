@@ -165,7 +165,7 @@ def _entsoe_fake(url: Any, params: Any = None, **kw: Any) -> Any:
         return _Resp(
             content=f"<Balancing_MarketDocument {NS}><TimeSeries><Period><timeInterval><start>{s}</start><end>{e}</end></timeInterval><resolution>PT15M</resolution>{pts}</Period></TimeSeries></Balancing_MarketDocument>".encode()
         )
-    if t == "A80":
+    if t in ("A77", "A80"):
         ts = "<TimeSeries><businessType>A54</businessType><Production_RegisteredResource.pSRType><psrType>B14</psrType><powerSystemResources><name>Test NPP</name><nominalP>1400</nominalP></powerSystemResources></Production_RegisteredResource.pSRType><Available_Period><timeInterval><start>2026-11-27T00:00Z</start><end>2026-12-05T00:00Z</end></timeInterval><Point><position>1</position><quantity>0</quantity></Point></Available_Period></TimeSeries>"
         return _Resp(
             content=f"<Unavailability_MarketDocument {NS}><docStatus><value>A05</value></docStatus>{ts}</Unavailability_MarketDocument>".encode()
