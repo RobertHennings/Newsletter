@@ -594,20 +594,53 @@ def section_fuel_prices(win: Window) -> List:
 
     try:
         history = EU_FUEL_HISTORY.get_fuel_price_history()
-        chart = go.Figure()
-        for fuel, series in history.groupby("Fuel"):
-            chart.add_trace(go.Scatter(x=series["Date"], y=series["EUR/l"], name=fuel, mode="lines"))
-        chart.update_layout(
-            title="German pump prices · weekly history",
-            yaxis_title="EUR per litre (including taxes)", xaxis_title="",
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
-            margin=dict(l=20, r=20, t=55, b=20), hovermode="x unified",
+        geography = str(history["Geography"].iloc[0]) if "Geography" in history.columns else "Germany"
+        unit_order = [unit for unit in ("EUR/l", "EUR/t") if unit in set(history["Unit"])]
+        chart = make_subplots(
+            rows=len(unit_order), cols=1, shared_xaxes=True,
+            subplot_titles=[f"Prices in {unit}" for unit in unit_order], vertical_spacing=0.12,
         )
-        chart.update_yaxes(tickformat=".2f", rangemode="tozero")
+        series_colors = {
+            "Eurosuper 95 (E5 proxy)": "#2864a5",
+            "Automotive diesel": "#dd784e",
+            "Heating oil": "#29977e",
+            "Motor LPG": "#8c64aa",
+            "Fuel oil (standard grade)": "#a66b32",
+        }
+        for row_idx, unit in enumerate(unit_order, start=1):
+            for fuel, series in history[history["Unit"] == unit].groupby("Fuel"):
+                color = series_colors.get(fuel, "#52677d")
+                chart.add_trace(
+                    go.Scatter(x=series["Date"], y=series["Value"], name=fuel, mode="lines",
+                               line=dict(color=color, width=2)),
+                    row=row_idx, col=1,
+                )
+                latest = series.dropna(subset=["Value"]).iloc[-1]
+                value_text = f"€{latest['Value']:,.3f}/l" if unit == "EUR/l" else f"€{latest['Value']:,.1f}/t"
+                chart.add_annotation(
+                    x=latest["Date"], y=latest["Value"], text=f"{value_text} · {latest['Date']:%b %Y}",
+                    showarrow=False, xanchor="right", xshift=-7, yshift=0,
+                    bgcolor=color, bordercolor=color, borderpad=4,
+                    font=dict(color="white", size=9), row=row_idx, col=1,
+                )
+        chart.update_layout(
+            title=f"Fuel prices · {geography} · weekly history including taxes",
+            xaxis_title="", legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+            margin=dict(l=45, r=25, t=85, b=25), hovermode="x unified",
+            height=230 * len(unit_order) + 115,
+        )
+        for row_idx, unit in enumerate(unit_order, start=1):
+            chart.update_yaxes(title_text=unit, tickformat=".2f", rangemode="tozero", row=row_idx, col=1)
+        history_scope = (
+            "The workbook did not expose a Germany-specific history table, so this chart uses the clearly labeled EU aggregate."
+            if geography == "EU average"
+            else "The chart shows the German national series."
+        )
+        chart_height = 230 * len(unit_order) + 115
         blocks.extend([
-            st.note("Commission weekly history: Eurosuper 95 (a proxy for German E5) and automotive diesel. The source does not publish a separate E10 series; current E10 remains available in the snapshot tables."),
-            *_chart_or_note(chart, "FuelPriceHistory.png", height=340),
-            st.source_note("European Commission Weekly Oil Bulletin, historical price developments (weekly, including taxes; EUR/l). Updated weekly. European Union, CC BY 4.0."),
+            st.note(f"Commission weekly history: {', '.join(history['Fuel'].drop_duplicates())}. {history_scope} Eurosuper 95 is a proxy for E5; the source does not publish a separate E10 series. EUR/litre and EUR/tonne products are plotted in separate panels."),
+            *_chart_or_note(chart, "FuelPriceHistory.png", height=chart_height),
+            st.source_note("European Commission Weekly Oil Bulletin, historical price developments (weekly, including taxes; liquid products converted from EUR/1,000 litres to EUR/litre). Updated weekly. European Union, CC BY 4.0."),
         ])
     except Exception as history_error:  # noqa: BLE001 - external workbook failures should not hide current tables
         logger.warning("European Commission weekly fuel-price history unavailable: %s", history_error)

@@ -2408,17 +2408,17 @@ class EuropeanCommissionFuelHistoryLoader(BaseLoader):
 
     @cached
     def get_fuel_price_history(self, country: str = "Germany") -> pd.DataFrame:
-        """Load weekly historical Eurosuper 95 and diesel prices including taxes.
+        """Load weekly historical taxed prices for the available petroleum products.
 
         The Commission workbook is refreshed weekly and covers historical prices from 2005 onward.
         Eurosuper 95 is the closest comparable petrol series to German E5; the workbook has no
-        separate E10 series. The result is a long-form frame with Date, Fuel, EUR/l.
+        separate E10 series. Prices are normalized to EUR/litre or EUR/tonne according to source units.
 
         Args:
             country (str, optional): Country name or code to select. Defaults to Germany.
 
         Returns:
-            pd.DataFrame: Weekly date, fuel name and retail price in EUR per litre.
+            pd.DataFrame: Weekly date, fuel name, value, unit, compatible EUR/l field, and geography.
         """
         response = self.http_get(self.HISTORY_URL, timeout=45)
         workbook = pd.ExcelFile(BytesIO(response.content))
@@ -2433,20 +2433,47 @@ class EuropeanCommissionFuelHistoryLoader(BaseLoader):
                 continue
             frame = self._extract_country_price_table(raw, country)
             if frame is not None:
+                frame["Geography"] = country
                 selected.append(frame)
         if not selected:
-            raise RuntimeError(f"European Commission workbook contains no taxed price data for {country}")
-        result = pd.concat(selected, ignore_index=True).drop_duplicates(["Date", "Fuel"])
+            # The workbook's first price sheet always carries EU-wide aggregate
+            # Eurosuper 95 and diesel history (columns C and D, after a multi-row header).
+            # This keeps the historical chart available while clearly identifying its scope.
+            first_price_sheet = next(
+                (name for name in workbook.sheet_names if "price" in name.lower() and "tax" in name.lower()),
+                workbook.sheet_names[0],
+            )
+            raw = pd.read_excel(workbook, sheet_name=first_price_sheet, header=None)
+            aggregate = []
+            for _, row in raw.iloc[3:].iterrows():
+                if len(row) < 4:
+                    continue
+                date_value = pd.to_numeric(pd.Series([row.iloc[0]]), errors="coerce").iloc[0]
+                petrol_value = pd.to_numeric(pd.Series([row.iloc[2]]), errors="coerce").iloc[0]
+                diesel_value = pd.to_numeric(pd.Series([row.iloc[3]]), errors="coerce").iloc[0]
+                if pd.isna(date_value) or date_value <= 10000:
+                    continue
+                aggregate.extend([
+                    {"Date": date_value, "Fuel": "Eurosuper 95 (E5 proxy)", "Value": petrol_value, "Unit": "1000 l", "Geography": "EU average"},
+                    {"Date": date_value, "Fuel": "Diesel", "Value": diesel_value, "Unit": "1000 l", "Geography": "EU average"},
+                ])
+            if not aggregate:
+                raise RuntimeError(f"European Commission workbook contains no price history for {country} or EU aggregate")
+            selected = [pd.DataFrame(aggregate)]
+        result = pd.concat(selected, ignore_index=True).drop_duplicates(["Date", "Fuel", "Geography"])
         raw_dates = pd.to_numeric(result["Date"], errors="coerce")
-        if raw_dates.notna().any() and raw_dates.median() > 10000:
+        if pd.api.types.is_numeric_dtype(result["Date"]) and raw_dates.notna().any() and raw_dates.median() > 10000:
             result["Date"] = pd.Timestamp("1899-12-30") + pd.to_timedelta(raw_dates, unit="D")
         else:
             result["Date"] = pd.to_datetime(result["Date"], errors="coerce")
-        result["EUR/l"] = pd.to_numeric(result["EUR/l"], errors="coerce")
-        result = result.dropna(subset=["Date", "EUR/l"])
-        # Commission workbook price tables commonly report EUR/1,000 litres.
-        if not result.empty and result["EUR/l"].median() > 10:
-            result["EUR/l"] = result["EUR/l"] / 1000
+        result["Value"] = pd.to_numeric(result["Value"], errors="coerce")
+        result = result.dropna(subset=["Date", "Value"])
+        # Commission workbook reports liquid products in EUR/1,000 litres and fuel oils in EUR/tonne.
+        per_litre = result["Unit"].astype(str).str.contains("1000 l|1000l", case=False, regex=True)
+        result.loc[per_litre, "Value"] /= 1000
+        result.loc[per_litre, "Unit"] = "EUR/l"
+        result.loc[~per_litre, "Unit"] = "EUR/t"
+        result["EUR/l"] = result["Value"].where(result["Unit"].eq("EUR/l"))
         result = result.sort_values(["Date", "Fuel"])
         if result.empty:
             raise RuntimeError(f"European Commission fuel-price history is empty for {country}")
@@ -2472,38 +2499,54 @@ class EuropeanCommissionFuelHistoryLoader(BaseLoader):
             rows = []
             for idx, row in body.iterrows():
                 product = product_values.loc[idx]
-                if "eurosuper" in product or "euro-super" in product:
-                    fuel = "Eurosuper 95 (E5 proxy)"
-                elif "diesel" in product or "automotive gas oil" in product:
-                    fuel = "Diesel"
-                else:
+                fuel = EuropeanCommissionFuelHistoryLoader._fuel_label(product)
+                if fuel is None:
                     continue
-                rows.append({"Date": row.iloc[date_col], "Fuel": fuel, "EUR/l": row.iloc[value_col]})
+                unit_col = next((i for i, label in enumerate(labels) if "unit" in label), None)
+                unit = row.iloc[unit_col] if unit_col is not None else "1000 l"
+                rows.append({"Date": row.iloc[date_col], "Fuel": fuel, "Value": row.iloc[value_col], "Unit": unit})
             if rows:
                 return pd.DataFrame(rows)
 
         # Multi-level wide layout: country and product labels are spread over the
         # first few header rows, while weekly dates begin in column A.
-        header_rows = min(6, len(raw))
+        header_rows = next(
+            (idx + 1 for idx in range(min(10, len(raw))) if str(raw.iloc[idx, 0]).strip().casefold() == "date"),
+            min(3, len(raw)),
+        )
         headers = raw.iloc[:header_rows].copy().ffill(axis=1)
         rows = []
         country_key = country.casefold()
+        country_code = {"germany": "de", "deutschland": "de"}.get(country_key, country_key[:2])
         country_aliases = {country_key, "deutschland" if country_key == "germany" else country_key}
         for col in range(1, raw.shape[1]):
             labels = " ".join(str(v).strip().casefold() for v in headers.iloc[:, col] if pd.notna(v))
-            is_germany = any(alias in labels for alias in country_aliases) or (country_key == "germany" and " de " in f" {labels} ")
-            if not is_germany:
+            code_match = any(token.startswith(f"{country_code}_") for token in labels.replace(" ", "\n").splitlines())
+            named_match = any(alias in labels for alias in country_aliases)
+            if not (code_match or named_match):
                 continue
-            if "eurosuper" in labels or "euro-super" in labels or "euro-super 95" in labels:
-                fuel = "Eurosuper 95 (E5 proxy)"
-            elif "diesel" in labels or "automotive gas oil" in labels:
-                fuel = "Diesel"
-            else:
+            fuel = EuropeanCommissionFuelHistoryLoader._fuel_label(labels)
+            if fuel is None:
                 continue
+            unit = str(raw.iloc[header_rows - 1, col]) if header_rows > 1 and col < raw.shape[1] else "1000 l"
             for _, row in raw.iloc[header_rows:].iterrows():
-                rows.append({"Date": row.iloc[0], "Fuel": fuel, "EUR/l": row.iloc[col]})
+                rows.append({"Date": row.iloc[0], "Fuel": fuel, "Value": row.iloc[col], "Unit": unit})
         if rows:
             return pd.DataFrame(rows)
+        return None
+
+    @staticmethod
+    def _fuel_label(text: str) -> Optional[str]:
+        """Map Commission column/product labels to concise names for the chart."""
+        label = str(text).casefold()
+        if "euro95" in label or "eurosuper" in label or "euro-super" in label:
+            return "Eurosuper 95 (E5 proxy)"
+        if "diesel" in label or "automotive gas oil" in label:
+            return "Automotive diesel"
+        if "heating_oil" in label or "heating oil" in label or "heizöl (ii)" in label:
+            return "Heating oil"
+        if "motor_lpg" in label or "motor lpg" in label or "lpg" in label:
+            return "Motor LPG"
         return None
 
 
