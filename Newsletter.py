@@ -67,13 +67,13 @@ warnings.filterwarnings("ignore", category=UserWarning, module="FinNews")
 def _chart_or_note(fig: go.Figure, filename: str, height: int = 0) -> List:
     """Export the figure and return it as a PDF image, or a short note if export failed.
 
-        Args:
-            fig (go.Figure): Value used to control or describe fig for this operation.
-            filename (str): Value used to control or describe filename for this operation.
-            height (int, optional): Value used to control or describe height for this operation. Defaults to 0.
+    Args:
+        fig (go.Figure): Value used to control or describe fig for this operation.
+        filename (str): Value used to control or describe filename for this operation.
+        height (int, optional): Value used to control or describe height for this operation. Defaults to 0.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     img = st.chart_image(st.save_figure(fig, filename, height or None))
     return (
@@ -89,22 +89,22 @@ def _chart_or_note(fig: go.Figure, filename: str, height: int = 0) -> List:
 def _trading_takeaways() -> List[str]:
     """Auto-generated trading observations from the analytics loaders; each one is skipped on failure.
 
-        Args:
-            None: No caller-supplied arguments.
+    Args:
+        None: No caller-supplied arguments.
 
-        Returns:
-            List[str]: List of output flowables or records described above.
+    Returns:
+        List[str]: List of output flowables or records described above.
     """
     out: List[str] = []
 
     def add(fn: Callable[[], str]) -> None:
         """Run one takeaway builder, ignoring failures.
 
-            Args:
-                fn (Callable[[], str]): Value used to control or describe fn for this operation.
+        Args:
+            fn (Callable[[], str]): Value used to control or describe fn for this operation.
 
-            Returns:
-                None: None. Performs the documented operation without returning a value.
+        Returns:
+            None: None. Performs the documented operation without returning a value.
         """
         try:
             out.append(fn())
@@ -114,11 +114,11 @@ def _trading_takeaways() -> List[str]:
     def storage() -> str:
         """US crude and gas storage vs 5-year average.
 
-            Args:
-                None: No caller-supplied arguments.
+        Args:
+            None: No caller-supplied arguments.
 
-            Returns:
-                str: Text result described above.
+        Returns:
+            str: Text result described above.
         """
         eia = FUNDAMENTALS.get_eia_summary().set_index("Series")
         parts = [
@@ -131,11 +131,11 @@ def _trading_takeaways() -> List[str]:
     def curves() -> str:
         """Curve shape of WTI and Henry Hub.
 
-            Args:
-                None: No caller-supplied arguments.
+        Args:
+            None: No caller-supplied arguments.
 
-            Returns:
-                str: Text result described above.
+        Returns:
+            str: Text result described above.
         """
         cs = {
             l: MARKET.get_commodity_futures_curve(r, l)
@@ -154,11 +154,11 @@ def _trading_takeaways() -> List[str]:
     def positioning() -> str:
         """Managed money percentile extremes.
 
-            Args:
-                None: No caller-supplied arguments.
+        Args:
+            None: No caller-supplied arguments.
 
-            Returns:
-                str: Text result described above.
+        Returns:
+            str: Text result described above.
         """
         p = FUNDAMENTALS.get_positioning_summary(FUNDAMENTALS.get_cftc_positioning())
         return (
@@ -172,11 +172,11 @@ def _trading_takeaways() -> List[str]:
     def spark() -> str:
         """Clean spark spread 7d vs 30d.
 
-            Args:
-                None: No caller-supplied arguments.
+        Args:
+            None: No caller-supplied arguments.
 
-            Returns:
-                str: Text result described above.
+        Returns:
+            str: Text result described above.
         """
         c = POWER.get_clean_spark_spread()["Clean spark spread"].dropna()
         return f"<b>Clean spark spread:</b> 7-day average {c.tail(7).mean():,.0f} vs 30-day {c.tail(30).mean():,.0f} EUR/MWh."
@@ -184,11 +184,11 @@ def _trading_takeaways() -> List[str]:
     def negatives() -> str:
         """Negative-price hours in the last 30 days.
 
-            Args:
-                None: No caller-supplied arguments.
+        Args:
+            None: No caller-supplied arguments.
 
-            Returns:
-                str: Text result described above.
+        Returns:
+            str: Text result described above.
         """
         pf = POWER.get_power_fundamentals()
         w = pf[pf["Time"] > pf["Time"].max() - pd.Timedelta(days=30)]
@@ -197,11 +197,11 @@ def _trading_takeaways() -> List[str]:
     def vol() -> str:
         """Instrument with the highest volatility percentile.
 
-            Args:
-                None: No caller-supplied arguments.
+        Args:
+            None: No caller-supplied arguments.
 
-            Returns:
-                str: Text result described above.
+        Returns:
+            str: Text result described above.
         """
         r = (
             MARKET.get_market_risk_table(cfg.ENERGY_FUTURES)
@@ -213,23 +213,29 @@ def _trading_takeaways() -> List[str]:
     def rates_credit() -> str:
         """Summarise the current US curve and weekly high-yield credit move.
 
-            Args:
-                None: No caller-supplied arguments.
+        Args:
+            None: No caller-supplied arguments.
 
-            Returns:
-                str: Text result described above.
+        Returns:
+            str: Text result described above.
         """
         curves = MACRO.get_curve_formations()
-        us_2s10s = curves[(curves["Country"] == "United States") & (curves["Spread"] == "2s10s")]
+        us_2s10s = curves[
+            (curves["Country"] == "United States") & (curves["Spread"] == "2s10s")
+        ]
         credit = MACRO.get_credit_spreads()
         high_yield = credit[credit["Index"].str.contains("high yield", case=False)]
         parts = []
         if not us_2s10s.empty:
             row = us_2s10s.iloc[0]
-            parts.append(f"US 2s10s {row['Basis Points']:+.0f} bp ({row['Curve Formation'].lower()})")
+            parts.append(
+                f"US 2s10s {row['Basis Points']:+.0f} bp ({row['Curve Formation'].lower()})"
+            )
         if not high_yield.empty:
             row = high_yield.iloc[0]
-            parts.append(f"{row['Index']} OAS {row['OAS (bp)']:.0f} bp, 1W {row['1W (bp)']:+.0f} bp")
+            parts.append(
+                f"{row['Index']} OAS {row['OAS (bp)']:.0f} bp, 1W {row['1W (bp)']:+.0f} bp"
+            )
         if not parts:
             raise ValueError("No rates or credit indicators available")
         return "<b>Rates & credit:</b> " + "; ".join(parts) + "."
@@ -242,11 +248,11 @@ def _trading_takeaways() -> List[str]:
 def section_energy_dashboard(win: Window) -> List:
     """Headline tiles (oil, gas, power, spreads) and an automatic 'key moves' list.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     perf = MARKET.get_performance_table(cfg.ENERGY_FUTURES)
     spreads = MARKET.get_energy_spreads(30)
@@ -258,13 +264,13 @@ def section_energy_dashboard(win: Window) -> List:
     def tile(name: str, label: str, decimals: int = 2) -> Dict[str, Any]:
         """KPI tile for one instrument of the performance table.
 
-            Args:
-                name (str): Display name or identifier of the object being processed.
-                label (str): Display label assigned to the returned series or section.
-                decimals (int, optional): Value used to control or describe decimals for this operation. Defaults to 2.
+        Args:
+            name (str): Display name or identifier of the object being processed.
+            label (str): Display label assigned to the returned series or section.
+            decimals (int, optional): Value used to control or describe decimals for this operation. Defaults to 2.
 
-            Returns:
-                Dict[str, Any]: Dict[str, Any]: Result described above.
+        Returns:
+            Dict[str, Any]: Dict[str, Any]: Result described above.
         """
         row = perf.loc[name]
         return {
@@ -303,8 +309,14 @@ def section_energy_dashboard(win: Window) -> List:
         },
     ]
     week = perf["7-Day %"].dropna().sort_values()
-    winners = [f"{name.split(' (', 1)[0]} {value:+.1f}%" for name, value in week.tail(3)[::-1].items()]
-    losers = [f"{name.split(' (', 1)[0]} {value:+.1f}%" for name, value in week.head(3).items()]
+    winners = [
+        f"{name.split(' (', 1)[0]} {value:+.1f}%"
+        for name, value in week.tail(3)[::-1].items()
+    ]
+    losers = [
+        f"{name.split(' (', 1)[0]} {value:+.1f}%"
+        for name, value in week.head(3).items()
+    ]
     lines = [
         f"<b>7-day winners:</b> {', '.join(winners)}.",
         f"<b>7-day losers:</b> {', '.join(losers)}.",
@@ -338,11 +350,11 @@ def section_energy_dashboard(win: Window) -> List:
 def section_energy_prices(win: Window) -> List:
     """Rebased energy price chart plus the energy performance table.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     rebased = MARKET.get_rebased_prices(
         {n: cfg.ENERGY_FUTURES[n] for n in cfg.ENERGY_REBASE_NAMES}
@@ -371,11 +383,11 @@ def section_energy_prices(win: Window) -> List:
 def section_energy_spreads(win: Window) -> List:
     """Crack spread, Brent-WTI and TTF-Henry Hub spread panels.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     spreads = MARKET.get_energy_spreads()
     fig = st.panel_chart(spreads)
@@ -392,11 +404,11 @@ def section_energy_spreads(win: Window) -> List:
 def section_power_dayahead(win: Window) -> List:
     """Hourly day-ahead price profiles (overlay of days) and a summary table.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     da = POWER.get_day_ahead_prices()
     da["Day"] = da["Time"].dt.strftime("%a %d.%m.")
@@ -416,7 +428,11 @@ def section_power_dayahead(win: Window) -> List:
     offpeak_hours = complete_days[~complete_days["Time"].dt.hour.between(8, 19)]
     peak_avg = peak_hours["Price"].mean()
     offpeak_avg = offpeak_hours["Price"].mean()
-    max_row = complete_days.loc[complete_days["Price"].idxmax()] if not complete_days.empty else None
+    max_row = (
+        complete_days.loc[complete_days["Price"].idxmax()]
+        if not complete_days.empty
+        else None
+    )
     stress_lines = []
     if not complete_days.empty:
         stress_lines.append(
@@ -445,11 +461,11 @@ def section_power_dayahead(win: Window) -> List:
 def section_power_generation(win: Window) -> List:
     """Stacked daily generation mix for Germany.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     gen = POWER.get_power_generation()
     fig = st.bar_chart(
@@ -494,38 +510,89 @@ def section_power_transition_capture(win: Window) -> List:
     target_date = pd.Timestamp(cfg.POWER_CAPACITY_TARGET_YEAR, 12, 31)
     capacity_rows = []
     plot = go.Figure()
-    colors = {"Solar": cfg.THEME["solar"], "Wind onshore": cfg.TEAL, "Wind offshore": cfg.NAVY}
-    for technology, capacity_col in (("Solar", "Solar (GW)"), ("Wind onshore", "Wind onshore (GW)"),
-                                     ("Wind offshore", "Wind offshore (GW)")):
+    colors = {
+        "Solar": cfg.THEME["solar"],
+        "Wind onshore": cfg.TEAL,
+        "Wind offshore": cfg.NAVY,
+    }
+    for technology, capacity_col in (
+        ("Solar", "Solar (GW)"),
+        ("Wind onshore", "Wind onshore (GW)"),
+        ("Wind offshore", "Wind offshore (GW)"),
+    ):
         series = installed[["Date", capacity_col]].dropna()
         if series.empty:
             continue
         current_date = pd.Timestamp(series["Date"].iloc[-1])
         current = float(series[capacity_col].iloc[-1])
         prior = series[series["Date"] <= current_date - pd.DateOffset(years=1)]
-        addition_12m = current - float(prior[capacity_col].iloc[-1]) if not prior.empty else np.nan
+        addition_12m = (
+            current - float(prior[capacity_col].iloc[-1]) if not prior.empty else np.nan
+        )
         target = cfg.POWER_CAPACITY_TARGETS_GW[technology]
-        months_remaining = max(1, (target_date.year - current_date.year) * 12 + target_date.month - current_date.month)
+        months_remaining = max(
+            1,
+            (target_date.year - current_date.year) * 12
+            + target_date.month
+            - current_date.month,
+        )
         required_monthly = max(0.0, target - current) / months_remaining
         actual_monthly = addition_12m / 12 if pd.notna(addition_12m) else np.nan
-        capacity_rows.append({"Technology": technology, "Installed GW": current, "12M net add GW": addition_12m,
-                              "Needed monthly GW": required_monthly,
-                              "Pace": "On track" if pd.notna(actual_monthly) and actual_monthly >= required_monthly else "Behind"})
-        plot.add_trace(go.Scatter(x=series["Date"], y=series[capacity_col], mode="lines", name=technology,
-                                  line={"color": colors[technology]}))
+        capacity_rows.append(
+            {
+                "Technology": technology,
+                "Installed GW": current,
+                "12M net add GW": addition_12m,
+                "Needed monthly GW": required_monthly,
+                "Pace": "On track"
+                if pd.notna(actual_monthly) and actual_monthly >= required_monthly
+                else "Behind",
+            }
+        )
+        plot.add_trace(
+            go.Scatter(
+                x=series["Date"],
+                y=series[capacity_col],
+                mode="lines",
+                name=technology,
+                line={"color": colors[technology]},
+            )
+        )
         path_start = current_date.normalize()
-        plot.add_trace(go.Scatter(x=[path_start, target_date], y=[current, target], mode="lines",
-                                  name=f"{technology} path to {cfg.POWER_CAPACITY_TARGET_YEAR}",
-                                  line={"color": colors[technology], "dash": "dash"}, showlegend=False))
-    plot.update_layout(title="Installed renewable capacity and linear path to statutory 2030 targets",
-                       xaxis_title="Month", yaxis_title="GW", height=330, margin={"t": 45, "b": 35})
+        plot.add_trace(
+            go.Scatter(
+                x=[path_start, target_date],
+                y=[current, target],
+                mode="lines",
+                name=f"{technology} path to {cfg.POWER_CAPACITY_TARGET_YEAR}",
+                line={"color": colors[technology], "dash": "dash"},
+                showlegend=False,
+            )
+        )
+    plot.update_layout(
+        title="Installed renewable capacity and linear path to statutory 2030 targets",
+        xaxis_title="Month",
+        yaxis_title="GW",
+        height=330,
+        margin={"t": 45, "b": 35},
+    )
     capacity_table = pd.DataFrame(capacity_rows)
     if not capacity_table.empty:
-        capacity_table = _fmt_cols(capacity_table, {"Installed GW": "{:,.1f}", "12M net add GW": "{:+,.1f}",
-                                                    "Needed monthly GW": "{:,.2f}"})
+        capacity_table = _fmt_cols(
+            capacity_table,
+            {
+                "Installed GW": "{:,.1f}",
+                "12M net add GW": "{:+,.1f}",
+                "Needed monthly GW": "{:,.2f}",
+            },
+        )
 
     battery_col = "Battery storage (GWh)"
-    battery = installed[battery_col].dropna() if battery_col in installed else pd.Series(dtype=float)
+    battery = (
+        installed[battery_col].dropna()
+        if battery_col in installed
+        else pd.Series(dtype=float)
+    )
     if len(battery) >= 2:
         battery_change = battery.iloc[-1] - battery.iloc[max(0, len(battery) - 13)]
         battery_note = f"Battery energy capacity: {battery.iloc[-1]:,.1f} GWh; 12-month change {battery_change:+,.1f} GWh."
@@ -535,18 +602,40 @@ def section_power_transition_capture(win: Window) -> List:
         battery_note = "Battery energy capacity is not present in the latest Energy-Charts response."
 
     capture = POWER.get_renewable_capture_prices()
-    capture_shown = _fmt_cols(capture, {"Capture EUR/MWh": "{:,.1f}", "Spot avg EUR/MWh": "{:,.1f}",
-                                        "Capture rate %": "{:,.0f}%", "Prior capture rate %": "{:,.0f}%",
-                                        "Rate change pp": "{:+,.1f}"})
+    capture_shown = _fmt_cols(
+        capture,
+        {
+            "Capture EUR/MWh": "{:,.1f}",
+            "Spot avg EUR/MWh": "{:,.1f}",
+            "Capture rate %": "{:,.0f}%",
+            "Prior capture rate %": "{:,.0f}%",
+            "Rate change pp": "{:+,.1f}",
+        },
+    )
     capture_note = "Capture rate below 100% means generation earned less than the unweighted day-ahead average."
     return [
-        st.heading("Power: Transition & Capture", "German build-out pace, storage and renewable market value"),
+        st.heading(
+            "Power: Transition & Capture",
+            "German build-out pace, storage and renewable market value",
+        ),
         *_chart_or_note(plot, "PowerCapacityTargets.png", height=370),
-        st.build_table(capacity_table, st.table_style_eurex_events, col_widths=_equal_widths(capacity_table, 90)),
+        st.build_table(
+            capacity_table,
+            st.table_style_eurex_events,
+            col_widths=_equal_widths(capacity_table, 90),
+        ),
         *st.bullets([battery_note]),
-        st.note(f"<b>Renewable capture prices:</b> generation-weighted day-ahead price for the latest 30 days, alongside the prior 30 days. {capture_note}"),
-        st.build_table(capture_shown, st.table_style_eurex_events, col_widths=_equal_widths(capture_shown, 85)),
-        st.source_note("Energy-Charts / Fraunhofer ISE (installed capacity and power data, CC BY 4.0); 2030 targets from EEG / WindSeeG."),
+        st.note(
+            f"<b>Renewable capture prices:</b> generation-weighted day-ahead price for the latest 30 days, alongside the prior 30 days. {capture_note}"
+        ),
+        st.build_table(
+            capture_shown,
+            st.table_style_eurex_events,
+            col_widths=_equal_widths(capture_shown, 85),
+        ),
+        st.source_note(
+            "Energy-Charts / Fraunhofer ISE (installed capacity and power data, CC BY 4.0); 2030 targets from EEG / WindSeeG."
+        ),
     ]
 
 
@@ -559,46 +648,127 @@ def section_fuel_prices(win: Window) -> List:
     Returns:
         List: Report flowables for current nationwide pump-price statistics.
     """
-    blocks = [st.heading("German Fuel Prices", "Current pump prices and long-run weekly history")]
+    blocks = [
+        st.heading(
+            "German Fuel Prices", "Current pump prices and long-run weekly history"
+        )
+    ]
     try:
         national_prices = TANKERKOENIG.get_fuel_price_stats()
-        national_shown = _fmt_cols(national_prices, {
-            "Mean EUR/l": "{:,.3f}", "Median EUR/l": "{:,.3f}",
-            "Min EUR/l": "{:,.3f}", "Max EUR/l": "{:,.3f}", "Stations": "{:,.0f}",
-        }).fillna("—")
-        national_as_of = pd.Timestamp(national_prices["Updated"].iloc[0]).strftime("%d %b %Y, %H:%M %Z") if national_prices["Updated"].notna().any() else "latest reported snapshot"
-        blocks.extend([
-            st.note(f"<b>Germany-wide snapshot</b> · Tankerkönig · {national_as_of}"),
-            st.build_table(national_shown[["Fuel", "Mean EUR/l", "Median EUR/l", "Min EUR/l", "Max EUR/l", "Stations"]],
-                           st.table_style_eurex_events, col_widths=_equal_widths(national_shown[["Fuel", "Mean EUR/l", "Median EUR/l", "Min EUR/l", "Max EUR/l", "Stations"]], 100)),
-        ])
+        national_shown = _fmt_cols(
+            national_prices,
+            {
+                "Mean EUR/l": "{:,.3f}",
+                "Median EUR/l": "{:,.3f}",
+                "Min EUR/l": "{:,.3f}",
+                "Max EUR/l": "{:,.3f}",
+                "Stations": "{:,.0f}",
+            },
+        ).fillna("—")
+        national_as_of = (
+            pd.Timestamp(national_prices["Updated"].iloc[0]).strftime(
+                "%d %b %Y, %H:%M %Z"
+            )
+            if national_prices["Updated"].notna().any()
+            else "latest reported snapshot"
+        )
+        blocks.extend(
+            [
+                st.note(
+                    f"<b>Germany-wide snapshot</b> · Tankerkönig · {national_as_of}"
+                ),
+                st.build_table(
+                    national_shown[
+                        [
+                            "Fuel",
+                            "Mean EUR/l",
+                            "Median EUR/l",
+                            "Min EUR/l",
+                            "Max EUR/l",
+                            "Stations",
+                        ]
+                    ],
+                    st.table_style_eurex_events,
+                    col_widths=_equal_widths(
+                        national_shown[
+                            [
+                                "Fuel",
+                                "Mean EUR/l",
+                                "Median EUR/l",
+                                "Min EUR/l",
+                                "Max EUR/l",
+                                "Stations",
+                            ]
+                        ],
+                        100,
+                    ),
+                ),
+            ]
+        )
     except Exception as tanker_error:  # noqa: BLE001 - keep the local keyless Kiel snapshot available
-        blocks.append(st.note(f"Germany-wide Tankerkönig statistics are unavailable ({type(tanker_error).__name__})."))
+        blocks.append(
+            st.note(
+                f"Germany-wide Tankerkönig statistics are unavailable ({type(tanker_error).__name__})."
+            )
+        )
 
     # Keep the existing Kiel table in the newsletter regardless of whether the national feed works.
     try:
         prices = INFRANODE_FUEL.get_fuel_price_stats(city="kiel")
         city = str(prices["City"].iloc[0]).replace("-", " ").title()
-        shown = _fmt_cols(prices, {
-        "Mean EUR/l": "{:,.3f}", "Median EUR/l": "{:,.3f}",
-        "Min EUR/l": "{:,.3f}", "Max EUR/l": "{:,.3f}", "Stations": "{:,.0f}",
-        }).fillna("—")
-        city_as_of = pd.Timestamp(prices["Updated"].iloc[0]).strftime("%d %b %Y, %H:%M %Z") if prices["Updated"].notna().any() else "latest reported snapshot"
-        city_table = shown[["Fuel", "Mean EUR/l", "Median EUR/l", "Min EUR/l", "Max EUR/l", "Stations"]]
-        blocks.extend([
-            st.note(f"<b>{city} local prices</b> · open-station snapshot · {city_as_of}"),
-            st.build_table(city_table, st.table_style_eurex_events, col_widths=_equal_widths(city_table, 100)),
-        ])
+        shown = _fmt_cols(
+            prices,
+            {
+                "Mean EUR/l": "{:,.3f}",
+                "Median EUR/l": "{:,.3f}",
+                "Min EUR/l": "{:,.3f}",
+                "Max EUR/l": "{:,.3f}",
+                "Stations": "{:,.0f}",
+            },
+        ).fillna("—")
+        city_as_of = (
+            pd.Timestamp(prices["Updated"].iloc[0]).strftime("%d %b %Y, %H:%M %Z")
+            if prices["Updated"].notna().any()
+            else "latest reported snapshot"
+        )
+        city_table = shown[
+            ["Fuel", "Mean EUR/l", "Median EUR/l", "Min EUR/l", "Max EUR/l", "Stations"]
+        ]
+        blocks.extend(
+            [
+                st.note(
+                    f"<b>{city} local prices</b> · open-station snapshot · {city_as_of}"
+                ),
+                st.build_table(
+                    city_table,
+                    st.table_style_eurex_events,
+                    col_widths=_equal_widths(city_table, 100),
+                ),
+            ]
+        )
     except Exception as city_error:  # noqa: BLE001 - show remaining national and historical data
-        blocks.append(st.note(f"Kiel local fuel-price table is unavailable ({type(city_error).__name__})."))
+        blocks.append(
+            st.note(
+                f"Kiel local fuel-price table is unavailable ({type(city_error).__name__})."
+            )
+        )
 
     try:
         history = EU_FUEL_HISTORY.get_fuel_price_history()
-        geography = str(history["Geography"].iloc[0]) if "Geography" in history.columns else "Germany"
-        unit_order = [unit for unit in ("EUR/l", "EUR/t") if unit in set(history["Unit"])]
+        geography = (
+            str(history["Geography"].iloc[0])
+            if "Geography" in history.columns
+            else "Germany"
+        )
+        unit_order = [
+            unit for unit in ("EUR/l", "EUR/t") if unit in set(history["Unit"])
+        ]
         chart = make_subplots(
-            rows=len(unit_order), cols=1, shared_xaxes=True,
-            subplot_titles=[f"Prices in {unit}" for unit in unit_order], vertical_spacing=0.12,
+            rows=len(unit_order),
+            cols=1,
+            shared_xaxes=True,
+            subplot_titles=["" for unit in unit_order],
+            vertical_spacing=0.12,
         )
         series_colors = {
             "Eurosuper 95 (E5 proxy)": cfg.NAVY,
@@ -611,56 +781,107 @@ def section_fuel_prices(win: Window) -> List:
             for fuel, series in history[history["Unit"] == unit].groupby("Fuel"):
                 color = series_colors.get(fuel, "#52677d")
                 chart.add_trace(
-                    go.Scatter(x=series["Date"], y=series["Value"], name=fuel, mode="lines",
-                               line=dict(color=color, width=2)),
-                    row=row_idx, col=1,
+                    go.Scatter(
+                        x=series["Date"],
+                        y=series["Value"],
+                        name=fuel,
+                        mode="lines",
+                        line=dict(color=color, width=2),
+                    ),
+                    row=row_idx,
+                    col=1,
                 )
                 latest = series.dropna(subset=["Value"]).iloc[-1]
-                value_text = f"€{latest['Value']:,.3f}/l" if unit == "EUR/l" else f"€{latest['Value']:,.1f}/t"
+                value_text = (
+                    f"€{latest['Value']:,.3f}/l"
+                    if unit == "EUR/l"
+                    else f"€{latest['Value']:,.1f}/t"
+                )
                 chart.add_annotation(
-                    x=latest["Date"], y=latest["Value"], text=f"{value_text} · {latest['Date']:%b %Y}",
-                    showarrow=False, xanchor="right", xshift=-7, yshift=0,
-                    bgcolor=color, bordercolor=color, borderpad=4,
-                    font=dict(color="white", size=9), row=row_idx, col=1,
+                    x=latest["Date"],
+                    y=latest["Value"],
+                    text=f"{value_text} · {latest['Date']:%b %Y}",
+                    showarrow=False,
+                    xanchor="right",
+                    xshift=-7,
+                    yshift=0,
+                    bgcolor=color,
+                    bordercolor=color,
+                    borderpad=4,
+                    font=dict(color="white", size=9),
+                    row=row_idx,
+                    col=1,
                 )
         st.style_figure(chart)
         chart.update_layout(
-            title=dict(text=f"Fuel prices · {geography} · weekly history including taxes", font=dict(color=cfg.NAVY, size=15)),
-            xaxis_title="", legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, title_text=""),
-            margin=dict(l=55, r=35, t=80, b=35), hovermode="x unified",
+            title=dict(
+                text=f"Fuel prices · {geography} · weekly history including taxes",
+                font=dict(color=cfg.NAVY, size=15),
+            ),
+            xaxis_title="",
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, title_text=""),
+            margin=dict(l=55, r=35, t=80, b=35),
+            hovermode="x unified",
             height=300 * len(unit_order) + 150,
         )
         for row_idx, unit in enumerate(unit_order, start=1):
-            chart.update_yaxes(title_text=unit, tickformat=".2f", rangemode="tozero", row=row_idx, col=1)
+            chart.update_yaxes(
+                title_text=unit,
+                tickformat=".2f",
+                rangemode="tozero",
+                row=row_idx,
+                col=1,
+            )
         history_scope = (
             "The workbook did not expose a Germany-specific history table, so this chart uses the clearly labeled EU aggregate."
             if geography == "EU average"
             else "The chart shows the German national series."
         )
         chart_height = 300 * len(unit_order) + 150
-        blocks.extend([
-            st.note(f"Commission weekly history: {', '.join(history['Fuel'].drop_duplicates())}. {history_scope} Eurosuper 95 is a proxy for E5; the source does not publish a separate E10 series. EUR/litre and EUR/tonne products are plotted in separate panels."),
-            *_chart_or_note(chart, "FuelPriceHistory.png", height=chart_height),
-            st.source_note("European Commission Weekly Oil Bulletin, historical price developments (weekly, including taxes; liquid products converted from EUR/1,000 litres to EUR/litre). Updated weekly. European Union, CC BY 4.0."),
-        ])
+        blocks.extend(
+            [
+                st.note(
+                    f"Commission weekly history: {', '.join(history['Fuel'].drop_duplicates())}. {history_scope} Eurosuper 95 is a proxy for E5; the source does not publish a separate E10 series. EUR/litre and EUR/tonne products are plotted in separate panels."
+                ),
+                *_chart_or_note(chart, "FuelPriceHistory.png", height=chart_height),
+                st.source_note(
+                    "European Commission Weekly Oil Bulletin, historical price developments (weekly, including taxes; liquid products converted from EUR/1,000 litres to EUR/litre). Updated weekly. European Union, CC BY 4.0."
+                ),
+            ]
+        )
     except Exception as history_error:  # noqa: BLE001 - external workbook failures should not hide current tables
-        logger.warning("European Commission weekly fuel-price history unavailable: %s", history_error)
-        blocks.append(st.note("Weekly historical fuel prices are currently unavailable from the European Commission workbook."))
+        logger.warning(
+            "European Commission weekly fuel-price history unavailable: %s",
+            history_error,
+        )
+        blocks.append(
+            st.note(
+                "Weekly historical fuel prices are currently unavailable from the European Commission workbook."
+            )
+        )
 
-    blocks.append(st.note("Pump prices are EUR per litre and differ from crude-oil or refined-product futures. Current tables show mean, median and open-station Min/Max where available."))
-    blocks.append(st.source_note("Tankerkönig / MTS-K current station prices; InfraNode Kiel snapshot; European Commission Weekly Oil Bulletin history."))
+    blocks.append(
+        st.note(
+            "Pump prices are EUR per litre and differ from crude-oil or refined-product futures. Current tables show mean, median and open-station Min/Max where available."
+        )
+    )
+    blocks.append(
+        st.source_note(
+            "Tankerkönig / MTS-K current station prices; InfraNode Kiel snapshot; European Commission Weekly Oil Bulletin history."
+        )
+    )
     return blocks
 
 
 def _fmt_cols(df: pd.DataFrame, spec: Dict[str, str]) -> pd.DataFrame:
     """Return a copy of df with the given columns formatted as strings (spec: column -> format string).
 
-        Args:
-            df (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
-            spec (Dict[str, str]): Value used to control or describe spec for this operation.
+    Args:
+        df (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
+        spec (Dict[str, str]): Value used to control or describe spec for this operation.
 
-        Returns:
-            pd.DataFrame: DataFrame containing the values and columns described above.
+    Returns:
+        pd.DataFrame: DataFrame containing the values and columns described above.
     """
     out = df.copy()
     for col, fmt in spec.items():
@@ -672,12 +893,12 @@ def _fmt_cols(df: pd.DataFrame, spec: Dict[str, str]) -> pd.DataFrame:
 def _equal_widths(df: pd.DataFrame, first: float = 0.0) -> List[float]:
     """Column widths filling the content width; optional wider first column (in points).
 
-        Args:
-            df (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
-            first (float, optional): Value used to control or describe first for this operation. Defaults to 0.0.
+    Args:
+        df (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
+        first (float, optional): Value used to control or describe first for this operation. Defaults to 0.0.
 
-        Returns:
-            List[float]: List of output flowables or records described above.
+    Returns:
+        List[float]: List of output flowables or records described above.
     """
     n = len(df.columns)
     if first:
@@ -688,11 +909,11 @@ def _equal_widths(df: pd.DataFrame, first: float = 0.0) -> List[float]:
 def section_energy_risk(win: Window) -> List:
     """Volatility / range / trend table and a return correlation heatmap.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     risk = MARKET.get_market_risk_table(cfg.ENERGY_FUTURES)
     shown = _fmt_cols(
@@ -728,27 +949,45 @@ def section_energy_risk(win: Window) -> List:
         vix_q20, vix_q80 = vix_history.quantile([0.20, 0.80])
         vix_latest = vix_history.iloc[-1]
         vix_rank = (
-            (vix_history < vix_latest).sum()
-            + 0.5 * (vix_history == vix_latest).sum()
-        ) / len(vix_history) * 100
+            ((vix_history < vix_latest).sum() + 0.5 * (vix_history == vix_latest).sum())
+            / len(vix_history)
+            * 100
+        )
         vix_fig = go.Figure()
-        vix_fig.add_trace(go.Scatter(
-            x=vix_history.index, y=vix_history.values, mode="lines",
-            name="VIX", line={"color": cfg.NAVY, "width": 2.2},
-        ))
-        for value, label in ((vix_q20, "20th percentile"), (vix_q80, "80th percentile")):
-            vix_fig.add_trace(go.Scatter(
-                x=[vix_history.index[0], vix_history.index[-1]], y=[value, value],
-                mode="lines", name=f"{label} ({value:.1f})",
-                line={"color": cfg.TEAL, "dash": "dot", "width": 1.5},
-            ))
-        vix_fig.add_trace(go.Scatter(
-            x=[vix_history.index[-1]], y=[vix_latest], mode="markers",
-            name=f"Latest {vix_latest:.1f} · {vix_rank:.0f}th pctile",
-            marker={"color": cfg.ORANGE, "size": 8},
-        ))
+        vix_fig.add_trace(
+            go.Scatter(
+                x=vix_history.index,
+                y=vix_history.values,
+                mode="lines",
+                name="VIX",
+                line={"color": cfg.NAVY, "width": 2.2},
+            )
+        )
+        for value, label in (
+            (vix_q20, "20th percentile"),
+            (vix_q80, "80th percentile"),
+        ):
+            vix_fig.add_trace(
+                go.Scatter(
+                    x=[vix_history.index[0], vix_history.index[-1]],
+                    y=[value, value],
+                    mode="lines",
+                    name=f"{label} ({value:.1f})",
+                    line={"color": cfg.TEAL, "dash": "dot", "width": 1.5},
+                )
+            )
+        vix_fig.add_trace(
+            go.Scatter(
+                x=[vix_history.index[-1]],
+                y=[vix_latest],
+                mode="markers",
+                name=f"Latest {vix_latest:.1f} · {vix_rank:.0f}th pctile",
+                marker={"color": cfg.ORANGE, "size": 8},
+            )
+        )
         vix_fig.update_layout(
-            template="plotly_white", height=300,
+            template="plotly_white",
+            height=300,
             title=f"CBOE VIX · latest {vix_latest:.1f} · {vix_rank:.0f}th historical percentile",
             margin={"t": 55, "b": 35, "l": 55, "r": 20},
             legend={"orientation": "h", "y": 1.12, "x": 0},
@@ -756,12 +995,19 @@ def section_energy_risk(win: Window) -> List:
         vix_fig.update_yaxes(title_text="VIX index points", rangemode="tozero")
         out += [
             Spacer(1, 6),
-            st.heading("CBOE Volatility Index (VIX)", f"Daily close · trailing {cfg.ANALYTICS_HISTORY_DAYS} calendar days"),
+            st.heading(
+                "CBOE Volatility Index (VIX)",
+                f"Daily close · trailing {cfg.ANALYTICS_HISTORY_DAYS} calendar days",
+            ),
             *_chart_or_note(vix_fig, "VIXHistory.png", height=300),
-            st.source_note("Yahoo Finance (^VIX). Dotted lines show the 20th and 80th percentiles over the displayed history; the latest percentile uses a mid-rank for tied values."),
+            st.source_note(
+                "Yahoo Finance (^VIX). Dotted lines show the 20th and 80th percentiles over the displayed history; the latest percentile uses a mid-rank for tied values."
+            ),
         ]
     corr = MARKET.get_correlation_matrix()
-    history = MARKET.get_price_history(cfg.CORRELATION_TICKERS, cfg.CORRELATION_DAYS + 60)
+    history = MARKET.get_price_history(
+        cfg.CORRELATION_TICKERS, cfg.CORRELATION_DAYS + 60
+    )
     returns = history.pct_change().dropna()
     recent, prior = returns.tail(30), returns.iloc[-60:-30]
     pairs = [
@@ -777,7 +1023,11 @@ def section_energy_risk(win: Window) -> List:
         if left not in recent or right not in recent:
             continue
         now_corr = recent[left].corr(recent[right])
-        old_corr = prior[left].corr(prior[right]) if left in prior and right in prior else float("nan")
+        old_corr = (
+            prior[left].corr(prior[right])
+            if left in prior and right in prior
+            else float("nan")
+        )
         relation_rows.append(
             {
                 "Pair": f"{left} / {right}",
@@ -786,7 +1036,10 @@ def section_energy_risk(win: Window) -> List:
                 "Change": now_corr - old_corr if pd.notna(old_corr) else float("nan"),
             }
         )
-    relation = _fmt_cols(pd.DataFrame(relation_rows), {"Recent 30d": "{:+.2f}", "Prior 30d": "{:+.2f}", "Change": "{:+.2f}"})
+    relation = _fmt_cols(
+        pd.DataFrame(relation_rows),
+        {"Recent 30d": "{:+.2f}", "Prior 30d": "{:+.2f}", "Change": "{:+.2f}"},
+    )
     out += [
         Spacer(1, 6),
         st.heading(
@@ -794,8 +1047,15 @@ def section_energy_risk(win: Window) -> List:
             f"Daily returns, last {cfg.CORRELATION_DAYS} days",
         ),
         *_chart_or_note(st.heatmap_chart(corr), "Correlation.png", height=420),
-        st.heading("Cross-Market Signal Changes", "Daily return correlations: latest 30 trading days vs prior 30"),
-        st.build_table(relation, st.table_style_eurex_events, col_widths=_equal_widths(relation, 130)),
+        st.heading(
+            "Cross-Market Signal Changes",
+            "Daily return correlations: latest 30 trading days vs prior 30",
+        ),
+        st.build_table(
+            relation,
+            st.table_style_eurex_events,
+            col_widths=_equal_widths(relation, 130),
+        ),
         st.source_note(
             "Yahoo Finance. Values near +1 moved together; near -1 moved oppositely; near 0 had little linear co-movement. Correlation describes the sample and is not predictive."
         ),
@@ -806,11 +1066,11 @@ def section_energy_risk(win: Window) -> List:
 def section_curve_structure(win: Window) -> List:
     """Forward curves of WTI and Henry Hub plus a contango / backwardation summary table.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     out: List = [
         st.heading(
@@ -855,11 +1115,11 @@ def section_curve_structure(win: Window) -> List:
 def section_us_fundamentals(win: Window) -> List:
     """EIA weekly inventories vs the 5-year average, with seasonal band charts.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     summary = FUNDAMENTALS.get_eia_summary()
     shown = _fmt_cols(
@@ -906,11 +1166,11 @@ def section_us_fundamentals(win: Window) -> List:
 def section_positioning(win: Window) -> List:
     """CFTC managed-money positioning summary and net position history.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     pos = FUNDAMENTALS.get_cftc_positioning()
     summ = FUNDAMENTALS.get_positioning_summary(pos)
@@ -949,7 +1209,9 @@ def section_positioning(win: Window) -> List:
             + ". Extremes can increase squeeze or liquidation risk; they are not directional signals on their own."
         ]
         if not crowded.empty
-        else ["No listed market is currently below the 10th or above the 90th percentile of its three-year managed-money net position."]
+        else [
+            "No listed market is currently below the 10th or above the 90th percentile of its three-year managed-money net position."
+        ]
     )
     out: List = [
         st.heading("Positioning", "CFTC disaggregated futures-only, managed money"),
@@ -977,18 +1239,29 @@ def section_positioning(win: Window) -> List:
         esma = FUNDAMENTALS.get_esma_energy_positioning()
         if esma.empty:
             out += [
-                st.heading("European Energy Positioning (ESMA)", "Weekly position reports across energy derivatives"),
-                st.note("The ESMA endpoint returned no matching energy-contract observations for the configured history."),
+                st.heading(
+                    "European Energy Positioning (ESMA)",
+                    "Weekly position reports across energy derivatives",
+                ),
+                st.note(
+                    "The ESMA endpoint returned no matching energy-contract observations for the configured history."
+                ),
             ]
         else:
             summary_rows = []
             markets = esma["Market"].drop_duplicates().tolist()
             chart_flowables = []
             contracts_per_chart = 3
-            market_chunks = [markets[i:i + contracts_per_chart] for i in range(0, len(markets), contracts_per_chart)]
+            market_chunks = [
+                markets[i : i + contracts_per_chart]
+                for i in range(0, len(markets), contracts_per_chart)
+            ]
             for chunk_no, chunk in enumerate(market_chunks, start=1):
                 fig = make_subplots(
-                    rows=len(chunk), cols=1, shared_xaxes=True, vertical_spacing=0.08,
+                    rows=len(chunk),
+                    cols=1,
+                    shared_xaxes=True,
+                    vertical_spacing=0.08,
                     subplot_titles=chunk,
                 )
                 for row_no, market in enumerate(chunk, start=1):
@@ -1000,30 +1273,90 @@ def section_positioning(win: Window) -> List:
                     # percentile instead of a misleading 100th percentile.
                     below = (historical < latest["Financial Net % OI"]).sum()
                     tied = (historical == latest["Financial Net % OI"]).sum()
-                    pctile = (below + 0.5 * tied) / len(historical) * 100 if len(historical) else np.nan
+                    pctile = (
+                        (below + 0.5 * tied) / len(historical) * 100
+                        if len(historical)
+                        else np.nan
+                    )
                     prior = g[g["Date"] < latest["Date"]]
-                    week_change = latest["Financial Net % OI"] - prior.iloc[-1]["Financial Net % OI"] if not prior.empty else np.nan
-                    summary_rows.append({
-                        "Contract": latest["Contract"], "MIC": latest["MIC"], "As of": latest["Date"].strftime("%d %b %Y"),
-                        "Fin. net % OI": latest["Financial Net % OI"], "w/w pp": week_change,
-                        "20th pct. % OI": q20, "80th pct. % OI": q80, "History pctile": pctile,
-                        "Commercial net % OI": latest["Commercial Net % OI"],
-                    })
+                    week_change = (
+                        latest["Financial Net % OI"]
+                        - prior.iloc[-1]["Financial Net % OI"]
+                        if not prior.empty
+                        else np.nan
+                    )
+                    summary_rows.append(
+                        {
+                            "Contract": latest["Contract"],
+                            "MIC": latest["MIC"],
+                            "As of": latest["Date"].strftime("%d %b %Y"),
+                            "Fin. net % OI": latest["Financial Net % OI"],
+                            "w/w pp": week_change,
+                            "20th pct. % OI": q20,
+                            "80th pct. % OI": q80,
+                            "History pctile": pctile,
+                            "Commercial net % OI": latest["Commercial Net % OI"],
+                        }
+                    )
                     x = [g["Date"].iloc[0], g["Date"].iloc[-1]]
-                    fig.add_trace(go.Scatter(x=x, y=[q20, q20], mode="lines", line={"color": "#9aa6b2", "dash": "dot", "width": 1},
-                                             name="20th historic percentile", showlegend=row_no == 1, hoverinfo="skip"), row=row_no, col=1)
-                    fig.add_trace(go.Scatter(x=x, y=[q80, q80], mode="lines", line={"color": "#9aa6b2", "dash": "dot", "width": 1},
-                                             name="80th historic percentile", showlegend=row_no == 1, hoverinfo="skip"), row=row_no, col=1)
-                    fig.add_trace(go.Scatter(x=g["Date"], y=g["Financial Net % OI"], mode="lines",
-                                             line={"color": cfg.NAVY, "width": 1.8}, name="Financial net % OI",
-                                             showlegend=row_no == 1), row=row_no, col=1)
-                    fig.add_trace(go.Scatter(x=[latest["Date"]], y=[latest["Financial Net % OI"]], mode="markers",
-                                             marker={"color": cfg.TEAL, "size": 7}, name="Latest",
-                                             showlegend=row_no == 1), row=row_no, col=1)
-                    fig.update_yaxes(title_text="% OI", row=row_no, col=1, zeroline=True)
+                    fig.add_trace(
+                        go.Scatter(
+                            x=x,
+                            y=[q20, q20],
+                            mode="lines",
+                            line={"color": "#9aa6b2", "dash": "dot", "width": 1},
+                            name="20th historic percentile",
+                            showlegend=row_no == 1,
+                            hoverinfo="skip",
+                        ),
+                        row=row_no,
+                        col=1,
+                    )
+                    fig.add_trace(
+                        go.Scatter(
+                            x=x,
+                            y=[q80, q80],
+                            mode="lines",
+                            line={"color": "#9aa6b2", "dash": "dot", "width": 1},
+                            name="80th historic percentile",
+                            showlegend=row_no == 1,
+                            hoverinfo="skip",
+                        ),
+                        row=row_no,
+                        col=1,
+                    )
+                    fig.add_trace(
+                        go.Scatter(
+                            x=g["Date"],
+                            y=g["Financial Net % OI"],
+                            mode="lines",
+                            line={"color": cfg.NAVY, "width": 1.8},
+                            name="Financial net % OI",
+                            showlegend=row_no == 1,
+                        ),
+                        row=row_no,
+                        col=1,
+                    )
+                    fig.add_trace(
+                        go.Scatter(
+                            x=[latest["Date"]],
+                            y=[latest["Financial Net % OI"]],
+                            mode="markers",
+                            marker={"color": cfg.TEAL, "size": 7},
+                            name="Latest",
+                            showlegend=row_no == 1,
+                        ),
+                        row=row_no,
+                        col=1,
+                    )
+                    fig.update_yaxes(
+                        title_text="% OI", row=row_no, col=1, zeroline=True
+                    )
                 chart_height = 150 + 145 * len(chunk)
                 fig.update_layout(
-                    height=chart_height, template="plotly_white", margin={"t": 75, "b": 35, "l": 65, "r": 20},
+                    height=chart_height,
+                    template="plotly_white",
+                    margin={"t": 75, "b": 35, "l": 65, "r": 20},
                     title=f"EEX positioning history · contracts {chunk_no}/{len(market_chunks)} · 20th / 80th percentiles",
                     legend={"orientation": "h", "y": 1.06, "x": 0},
                 )
@@ -1031,22 +1364,41 @@ def section_positioning(win: Window) -> List:
                     fig, f"ESMAEnergyCOT_{chunk_no:02d}.png", height=chart_height
                 )
             summary = pd.DataFrame(summary_rows)
-            shown_esma = _fmt_cols(summary, {
-                "Fin. net % OI": "{:+.1f}%", "w/w pp": "{:+.1f}",
-                "20th pct. % OI": "{:+.1f}%", "80th pct. % OI": "{:+.1f}%",
-                "History pctile": "{:.0f}", "Commercial net % OI": "{:+.1f}%",
-            })
+            shown_esma = _fmt_cols(
+                summary,
+                {
+                    "Fin. net % OI": "{:+.1f}%",
+                    "w/w pp": "{:+.1f}",
+                    "20th pct. % OI": "{:+.1f}%",
+                    "80th pct. % OI": "{:+.1f}%",
+                    "History pctile": "{:.0f}",
+                    "Commercial net % OI": "{:+.1f}%",
+                },
+            )
             out += [
-                st.heading("European Energy Positioning (ESMA)", "Current financial positioning against each contract's historical range"),
-                st.build_table(shown_esma, st.table_style_eurex_events, col_widths=_equal_widths(shown_esma, 150)),
+                st.heading(
+                    "European Energy Positioning (ESMA)",
+                    "Current financial positioning against each contract's historical range",
+                ),
+                st.build_table(
+                    shown_esma,
+                    st.table_style_eurex_events,
+                    col_widths=_equal_widths(shown_esma, 150),
+                ),
                 *chart_flowables,
-                st.note("Net positions are financial long minus short as a percentage of open interest, using the ESMA ‘Other’ (non-risk-reducing) classification. Dotted benchmarks are each contract's 20th and 80th percentiles over the requested history window (up to three years; the ESMA feed may have less history for some contracts). ESMA reports cover eligible published contracts; positioning is context, not a directional signal."),
-                st.source_note("ESMA Commodity Derivatives Weekly Position Reporting System (MiFID II Article 58); weekly positions are published Thursday and usually refer to the prior week."),
+                st.note(
+                    "Net positions are financial long minus short as a percentage of open interest, using the ESMA ‘Other’ (non-risk-reducing) classification. Dotted benchmarks are each contract's 20th and 80th percentiles over the requested history window (up to three years; the ESMA feed may have less history for some contracts). ESMA reports cover eligible published contracts; positioning is context, not a directional signal."
+                ),
+                st.source_note(
+                    "ESMA Commodity Derivatives Weekly Position Reporting System (MiFID II Article 58); weekly positions are published Thursday and usually refer to the prior week."
+                ),
             ]
     except Exception as exc:  # noqa: BLE001 - preserve the established CFTC panel if ESMA is unavailable
         out += [
             st.heading("European Energy Positioning (ESMA)"),
-            st.note(f"ESMA energy positions could not be loaded: {type(exc).__name__}: {exc}"),
+            st.note(
+                f"ESMA energy positions could not be loaded: {type(exc).__name__}: {exc}"
+            ),
         ]
     return out
 
@@ -1054,11 +1406,11 @@ def section_positioning(win: Window) -> List:
 def section_power_fundamentals(win: Window) -> List:
     """German price statistics and the relation of price to renewable share and residual load.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     pf = POWER.get_power_fundamentals()
     stats = _fmt_cols(
@@ -1134,11 +1486,11 @@ def section_power_fundamentals(win: Window) -> List:
 def section_spark_spread(win: Window) -> List:
     """Clean spark spread: German baseload power vs gas and carbon cost of a CCGT.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     df = POWER.get_clean_spark_spread()
     panels = [
@@ -1176,18 +1528,23 @@ def section_spark_spread(win: Window) -> List:
 def section_energy_news(win: Window) -> List:
     """Energy headlines from dedicated feeds plus keyword matches in general news.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     news = NEWS.get_energy_news(win["news_since"])
     body = [st.note("No energy news available.")] if news.empty else []
     if not news.empty:
         topic_counts = news["Topic"].value_counts()
-        summary = ", ".join(f"{topic}: {count}" for topic, count in topic_counts.items())
-        body += [st.note(f"<b>Headline mix by topic:</b> {summary}."), st.build_news_table(news)]
+        summary = ", ".join(
+            f"{topic}: {count}" for topic, count in topic_counts.items()
+        )
+        body += [
+            st.note(f"<b>Headline mix by topic:</b> {summary}."),
+            st.build_news_table(news),
+        ]
     return [
         st.heading(
             "Energy Headlines",
@@ -1208,11 +1565,11 @@ def section_energy_news(win: Window) -> List:
 def section_news(win: Window) -> List:
     """General market news plus Trading Economics headlines.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     out = [st.heading("Market News: Global")]
     news = NEWS.get_market_news(win["news_since"])
@@ -1230,11 +1587,11 @@ def section_news(win: Window) -> List:
 def section_eurex_events(win: Window) -> List:
     """Eurex last-trading-day events of the current month.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     events = NEWS.get_eurex_events(win["day_start_tz"], win["horizon_end_tz"])
     out = [st.heading("Eurex Events: Last Trading Day")]
@@ -1248,11 +1605,11 @@ def section_eurex_events(win: Window) -> List:
 def section_central_banks(win: Window) -> List:
     """Central bank policy rates (BIS) with the last move.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     rates = _fmt_cols(
         MACRO.get_central_bank_rates(),
@@ -1274,11 +1631,11 @@ def section_central_banks(win: Window) -> List:
 def section_gas_storage(win: Window) -> List:
     """EU / country gas storage fill levels versus the 5-year average (GIE AGSI+, API key).
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     summary = GAS.get_gas_storage_summary()
     shown = _fmt_cols(
@@ -1365,9 +1722,21 @@ def section_gas_storage(win: Window) -> List:
         logger.info("Gas storage weather context skipped: %s", exc)
     scenarios = pd.DataFrame(
         [
-            {"Scenario": "Colder weather", "Assumption": "Heating demand runs above the current outlook", "Directional read": "More gas burn; tighter prompt gas and power balance"},
-            {"Scenario": "Lower wind", "Assumption": "German wind output falls 5 GW, all else equal", "Directional read": "Residual load rises 5 GW; see empirical power sensitivity below"},
-            {"Scenario": "Tighter storage", "Assumption": "EU fill is below its 5-year norm and net withdrawals persist", "Directional read": "Less storage buffer; greater exposure to supply or weather shocks"},
+            {
+                "Scenario": "Colder weather",
+                "Assumption": "Heating demand runs above the current outlook",
+                "Directional read": "More gas burn; tighter prompt gas and power balance",
+            },
+            {
+                "Scenario": "Lower wind",
+                "Assumption": "German wind output falls 5 GW, all else equal",
+                "Directional read": "Residual load rises 5 GW; see empirical power sensitivity below",
+            },
+            {
+                "Scenario": "Tighter storage",
+                "Assumption": "EU fill is below its 5-year norm and net withdrawals persist",
+                "Directional read": "Less storage buffer; greater exposure to supply or weather shocks",
+            },
         ]
     )
     out += [
@@ -1403,11 +1772,11 @@ def section_gas_storage(win: Window) -> List:
 def section_lng(win: Window) -> List:
     """EU / country LNG send-out and tank levels (GIE ALSI, API key).
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     summary = GAS.get_lng_summary()
     shown = _fmt_cols(
@@ -1456,7 +1825,7 @@ def section_lng(win: Window) -> List:
                 f"{first['Send-out GWh/d'] / first['30d avg'] - 1:+.0%} versus the 30-day average, at "
                 f"{first['Utilisation %']:.0f}% of reference send-out capacity (DTRS).",
                 f"The latest 7-day average was {sendout_7d:,.0f} GWh/d versus {sendout_prev7d:,.0f} GWh/d in the preceding week "
-                f"({sendout_7d - sendout_prev7d:+,.0f} GWh/d). Rising send-out can ease storage withdrawals, subject to demand and pipeline supply."
+                f"({sendout_7d - sendout_prev7d:+,.0f} GWh/d). Rising send-out can ease storage withdrawals, subject to demand and pipeline supply.",
             ]
         ),
         st.source_note(
@@ -1468,11 +1837,11 @@ def section_lng(win: Window) -> List:
 def section_power_outlook(win: Window) -> List:
     """Seven-day weather-driven outlook for German wind, solar and temperature (Open-Meteo).
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     hourly = WEATHER.get_renewable_outlook()
     daily = WEATHER.get_daily_outlook(hourly)
@@ -1550,11 +1919,11 @@ def section_power_outlook(win: Window) -> List:
 def section_entsoe_zones(win: Window) -> List:
     """Day-ahead prices of neighbouring bidding zones and spreads to Germany (ENTSO-E, API key).
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     wide = ENTSOE.get_zone_price_comparison()
     home = cfg.ENTSOE_HOME_ZONE
@@ -1600,11 +1969,11 @@ def section_entsoe_zones(win: Window) -> List:
 def section_entsoe_forecasts(win: Window) -> List:
     """Load, wind and solar day-ahead forecasts and the implied residual load for Germany (ENTSO-E, API key).
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     load = (
         ENTSOE.get_load_forecast().set_index("Time")["Forecast MW"].resample("h").mean()
@@ -1656,11 +2025,11 @@ def section_entsoe_forecasts(win: Window) -> List:
 def section_eq_forecasts(win: Window) -> List:
     """Energy Quantified forecasts (wind, solar, consumption) as panels, plus residual load if all three exist.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     fc = EQ.get_forecast_table().set_index("Time")
     fc = fc[fc.index >= pd.Timestamp.now().normalize()].resample("h").mean() / 1000
@@ -1695,13 +2064,13 @@ def _accuracy_summary(
 ) -> pd.DataFrame:
     """Daily forecast-vs-actual table in GWh: pairs maps a label to (forecast column, actual column).
 
-        Args:
-            frame (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
-            pairs (Dict[str, Tuple[str, str]]): Value used to control or describe pairs for this operation.
-            unit_div (float, optional): Value used to control or describe unit div for this operation. Defaults to 1000.0.
+    Args:
+        frame (pd.DataFrame): Input pandas DataFrame to format, summarize, or render.
+        pairs (Dict[str, Tuple[str, str]]): Value used to control or describe pairs for this operation.
+        unit_div (float, optional): Value used to control or describe unit div for this operation. Defaults to 1000.0.
 
-        Returns:
-            pd.DataFrame: DataFrame containing the values and columns described above.
+    Returns:
+        pd.DataFrame: DataFrame containing the values and columns described above.
     """
     daily = frame.resample("D").sum(min_count=1) / unit_div
     rows = pd.DataFrame({"Day": daily.index.strftime("%a %d.%m.")}, index=daily.index)
@@ -1717,11 +2086,11 @@ def _accuracy_summary(
 def section_entsoe_accuracy(win: Window) -> List:
     """Day-ahead wind and solar forecast versus actual generation in Germany (ENTSO-E, API key).
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     err = ENTSOE.get_forecast_error()
     err = err.dropna(subset=["Wind fc", "Wind act"])
@@ -1777,8 +2146,8 @@ def section_entsoe_accuracy(win: Window) -> List:
                 f"Wind forecast error: mean absolute {mae:.1f} GW, bias {bias:+.1f} GW (positive = forecast too high); "
                 f"largest hourly miss {abs(gw.loc[worst, 'Wind fc'] - gw.loc[worst, 'Wind act']):.1f} GW on {worst:%a %d.%m. %H:%M}. "
                 "A persistent bias moves intraday and imbalance prices.",
-                f"Historical 90th-percentile absolute error: wind {wind_abs.quantile(.9):.1f} GW, "
-                f"solar {solar_abs.quantile(.9):.1f} GW. Treat this as an empirical uncertainty range, not a confidence interval for the next forecast."
+                f"Historical 90th-percentile absolute error: wind {wind_abs.quantile(0.9):.1f} GW, "
+                f"solar {solar_abs.quantile(0.9):.1f} GW. Treat this as an empirical uncertainty range, not a confidence interval for the next forecast.",
             ]
         ),
         st.source_note(
@@ -1790,11 +2159,11 @@ def section_entsoe_accuracy(win: Window) -> List:
 def section_entsoe_flows(win: Window) -> List:
     """Physical cross-border flows of the home bidding zone (ENTSO-E, API key).
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     flows = ENTSOE.get_crossborder_flows()
     last_day = flows[flows.index >= flows.index.max() - pd.Timedelta(hours=23)]
@@ -1864,11 +2233,11 @@ def section_entsoe_flows(win: Window) -> List:
 def section_entsoe_imbalance(win: Window) -> List:
     """Imbalance settlement price against the day-ahead price (ENTSO-E, API key).
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     imb = ENTSOE.get_imbalance_prices().set_index("Time")["Imbalance"]
     da = ENTSOE.get_day_ahead_prices(days_back=2, days_ahead=0).set_index("Time")[
@@ -1917,11 +2286,11 @@ def section_entsoe_imbalance(win: Window) -> List:
 def section_entsoe_outages(win: Window) -> List:
     """Large generation outages in the home zone for the coming days (ENTSO-E, API key).
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     out = ENTSOE.get_outages().head(15)
     table = pd.DataFrame(
@@ -1960,11 +2329,11 @@ def section_entsoe_outages(win: Window) -> List:
 def section_rebase_grid(win: Window) -> List:
     """Analyse recent German grid price and balance conditions from Rebase Grid observations.
 
-        Args:
-            win (Window): Report-window dictionary containing newsletter dates.
+    Args:
+        win (Window): Report-window dictionary containing newsletter dates.
 
-        Returns:
-            List: Price and residual-load charts, latest observations, freshness notes, and source attribution.
+    Returns:
+        List: Price and residual-load charts, latest observations, freshness notes, and source attribution.
     """
     hourly = REBASE.get_german_power().sort_values("Time")
     if hourly.empty:
@@ -1973,11 +2342,27 @@ def section_rebase_grid(win: Window) -> List:
     if "Day-ahead price" in hourly:
         price = hourly.set_index("Time")[["Day-ahead price"]].dropna()
         if not price.empty:
-            panels.append({"title": "German day-ahead price (EUR/MWh)", "df": price, "kind": "line"})
+            panels.append(
+                {
+                    "title": "German day-ahead price (EUR/MWh)",
+                    "df": price,
+                    "kind": "line",
+                }
+            )
     if {"Load", "Wind onshore", "Solar"}.issubset(hourly.columns):
-        hourly["Residual load"] = hourly["Load"] - hourly["Wind onshore"] - hourly["Solar"]
-        balance = hourly.set_index("Time")[["Load", "Wind onshore", "Solar", "Residual load"]].dropna(how="all")
-        panels.append({"title": "Load and simplified residual load (MW)", "df": balance, "kind": "line"})
+        hourly["Residual load"] = (
+            hourly["Load"] - hourly["Wind onshore"] - hourly["Solar"]
+        )
+        balance = hourly.set_index("Time")[
+            ["Load", "Wind onshore", "Solar", "Residual load"]
+        ].dropna(how="all")
+        panels.append(
+            {
+                "title": "Load and simplified residual load (MW)",
+                "df": balance,
+                "kind": "line",
+            }
+        )
     latest_rows = []
     for column in ["Day-ahead price", "Load", "Wind onshore", "Solar", "Residual load"]:
         if column not in hourly:
@@ -1987,32 +2372,60 @@ def section_rebase_grid(win: Window) -> List:
             continue
         latest = valid.iloc[-1]
         unit = "EUR/MWh" if column == "Day-ahead price" else "MW"
-        latest_rows.append({"Series": column, "Last update (Berlin)": latest["Time"].strftime("%d %b %H:%M"), "Latest": latest[column], "Unit": unit})
+        latest_rows.append(
+            {
+                "Series": column,
+                "Last update (Berlin)": latest["Time"].strftime("%d %b %H:%M"),
+                "Latest": latest[column],
+                "Unit": unit,
+            }
+        )
     shown = _fmt_cols(pd.DataFrame(latest_rows), {"Latest": "{:,.1f}"})
-    notes = ["Last-update timestamps are shown separately for each returned series; values may not align to the same hour."]
+    notes = [
+        "Last-update timestamps are shown separately for each returned series; values may not align to the same hour."
+    ]
     if "Residual load" in hourly and "Day-ahead price" in hourly:
         valid = hourly[["Residual load", "Day-ahead price"]].dropna()
         if len(valid) >= 3:
             corr = valid.corr().iloc[0, 1]
-            notes.append(f"Price / simplified residual-load correlation across returned observations: {corr:+.2f}.")
+            notes.append(
+                f"Price / simplified residual-load correlation across returned observations: {corr:+.2f}."
+            )
     return [
-        st.heading("Power: Grid Balance & Data Freshness", "Recent German system balance and day-ahead prices"),
-        *(_chart_or_note(st.multi_panel_chart(panels), "RebaseGrid.png", height=190 * len(panels) + 70) if panels else [st.note("No chartable Rebase series were returned.")]),
-        st.build_table(shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 110)),
+        st.heading(
+            "Power: Grid Balance & Data Freshness",
+            "Recent German system balance and day-ahead prices",
+        ),
+        *(
+            _chart_or_note(
+                st.multi_panel_chart(panels),
+                "RebaseGrid.png",
+                height=190 * len(panels) + 70,
+            )
+            if panels
+            else [st.note("No chartable Rebase series were returned.")]
+        ),
+        st.build_table(
+            shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 110)
+        ),
         *st.bullets(notes),
-        st.note("Residual load is total load minus wind onshore and solar; it is a simplified system-balance proxy, not a dispatch or balancing-price model."),
-        st.source_note("Rebase Grid API; provider is requested as ENTSO-E and timestamps are displayed in Europe/Berlin."),
+        st.note(
+            "Residual load is total load minus wind onshore and solar; it is a simplified system-balance proxy, not a dispatch or balancing-price model."
+        ),
+        st.source_note(
+            "Rebase Grid API; provider is requested as ENTSO-E and timestamps are displayed in Europe/Berlin."
+        ),
     ]
 
 
 def section_eq_accuracy(win: Window) -> List:
     """Day-ahead forecast versus actual for the Energy Quantified curves that exist in both groups.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     acc = EQ.get_forecast_accuracy().set_index("Time")
     labels = [
@@ -2074,21 +2487,26 @@ def section_eq_accuracy(win: Window) -> List:
 def section_forecast_surprise(win: Window) -> List:
     """Relate realized German net-load forecast misses to hourly EPEX day-ahead prices.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date and reporting dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date and reporting dates.
 
-        Returns:
-            List: Flowables with surprise-bucket price comparisons, a scatter chart, and methodology notes.
+    Returns:
+        List: Flowables with surprise-bucket price comparisons, a scatter chart, and methodology notes.
     """
     accuracy = EQ.get_forecast_accuracy(days_back=30).set_index("Time").sort_index()
     required = [
-        "DE consumption fc", "DE consumption act",
-        "DE wind power fc", "DE wind power act",
-        "DE solar power fc", "DE solar power act",
+        "DE consumption fc",
+        "DE consumption act",
+        "DE wind power fc",
+        "DE wind power act",
+        "DE solar power fc",
+        "DE solar power act",
     ]
     missing = [column for column in required if column not in accuracy]
     if missing:
-        raise RuntimeError(f"Energy Quantified forecast response is missing: {', '.join(missing)}")
+        raise RuntimeError(
+            f"Energy Quantified forecast response is missing: {', '.join(missing)}"
+        )
 
     # Forecast/actual curves may be quarter-hourly; compare like-for-like hourly means.
     hourly = accuracy[required].resample("h").mean()
@@ -2101,75 +2519,110 @@ def section_forecast_surprise(win: Window) -> List:
     spot = spot.sort_index().resample("h").mean().rename("EPEX Spot (€/MWh)")
     sample = hourly[["Net-load surprise (GW)"]].join(spot, how="inner").dropna()
     if len(sample) < 24:
-        raise RuntimeError("Fewer than 24 hourly forecast-surprise and EPEX price observations overlap.")
+        raise RuntimeError(
+            "Fewer than 24 hourly forecast-surprise and EPEX price observations overlap."
+        )
 
     if sample["Net-load surprise (GW)"].nunique() < 2:
         sample["Surprise bucket"] = 1
     else:
-        sample["Surprise bucket"] = pd.qcut(
-            sample["Net-load surprise (GW)"], q=5, duplicates="drop"
-        ).cat.codes + 1
-    bucket = sample.groupby("Surprise bucket", observed=True).agg(
-        Hours=("EPEX Spot (€/MWh)", "size"),
-        Surprise=("Net-load surprise (GW)", "mean"),
-        Price=("EPEX Spot (€/MWh)", "mean"),
-    ).reset_index()
+        sample["Surprise bucket"] = (
+            pd.qcut(sample["Net-load surprise (GW)"], q=5, duplicates="drop").cat.codes
+            + 1
+        )
+    bucket = (
+        sample.groupby("Surprise bucket", observed=True)
+        .agg(
+            Hours=("EPEX Spot (€/MWh)", "size"),
+            Surprise=("Net-load surprise (GW)", "mean"),
+            Price=("EPEX Spot (€/MWh)", "mean"),
+        )
+        .reset_index()
+    )
     low_bucket_price = bucket["Price"].iloc[0]
     bucket["Price change vs low"] = bucket["Price"] - low_bucket_price
     bucket["Surprise bucket"] = bucket["Surprise bucket"].map(
         lambda value: f"Q{value} (low → high)"
     )
-    shown = _fmt_cols(bucket.rename(columns={
-        "Surprise": "Mean net-load miss (GW)",
-        "Price": "Mean price (€/MWh)",
-        "Price change vs low": "Δ vs Q1 (€/MWh)",
-    }), {
-        "Mean net-load miss (GW)": "{:+.2f}",
-        "Mean price (€/MWh)": "{:,.1f}",
-        "Δ vs Q1 (€/MWh)": "{:+.1f}",
-    })
+    shown = _fmt_cols(
+        bucket.rename(
+            columns={
+                "Surprise": "Mean net-load miss (GW)",
+                "Price": "Mean price (€/MWh)",
+                "Price change vs low": "Δ vs Q1 (€/MWh)",
+            }
+        ),
+        {
+            "Mean net-load miss (GW)": "{:+.2f}",
+            "Mean price (€/MWh)": "{:,.1f}",
+            "Δ vs Q1 (€/MWh)": "{:+.1f}",
+        },
+    )
     slope, intercept = (
         np.polyfit(sample["Net-load surprise (GW)"], sample["EPEX Spot (€/MWh)"], 1)
         if sample["Net-load surprise (GW)"].nunique() > 1
         else (float("nan"), sample["EPEX Spot (€/MWh)"].mean())
     )
     correlation = sample["Net-load surprise (GW)"].corr(sample["EPEX Spot (€/MWh)"])
-    x = np.linspace(sample["Net-load surprise (GW)"].min(), sample["Net-load surprise (GW)"].max(), 100)
+    x = np.linspace(
+        sample["Net-load surprise (GW)"].min(),
+        sample["Net-load surprise (GW)"].max(),
+        100,
+    )
     fig = go.Figure()
-    fig.add_trace(go.Scatter(
-        x=sample["Net-load surprise (GW)"], y=sample["EPEX Spot (€/MWh)"],
-        mode="markers", name="Hourly observations",
-        marker={"color": cfg.TEAL, "size": 5, "opacity": 0.35},
-    ))
+    fig.add_trace(
+        go.Scatter(
+            x=sample["Net-load surprise (GW)"],
+            y=sample["EPEX Spot (€/MWh)"],
+            mode="markers",
+            name="Hourly observations",
+            marker={"color": cfg.TEAL, "size": 5, "opacity": 0.35},
+        )
+    )
     if pd.notna(slope):
-        fig.add_trace(go.Scatter(
-            x=x, y=intercept + slope * x, mode="lines", name="Linear fit",
-            line={"color": cfg.NAVY, "width": 2},
-        ))
+        fig.add_trace(
+            go.Scatter(
+                x=x,
+                y=intercept + slope * x,
+                mode="lines",
+                name="Linear fit",
+                line={"color": cfg.NAVY, "width": 2},
+            )
+        )
     fig.update_layout(
-        template="plotly_white", height=330,
+        template="plotly_white",
+        height=330,
         title=f"Net-load surprise vs EPEX price · r = {correlation:+.2f} · {len(sample):,} hourly observations",
         xaxis_title="Realized net-load miss (GW; positive = tighter than forecast)",
         yaxis_title="EPEX day-ahead price (€/MWh)",
         margin={"t": 55, "b": 55, "l": 65, "r": 20},
     )
     return [
-        st.heading("Power: Forecast Surprise & Price Impact", "German realized net-load forecast miss versus hourly EPEX day-ahead prices · trailing 30 days"),
-        st.build_table(shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 110)),
+        st.heading(
+            "Power: Forecast Surprise & Price Impact",
+            "German realized net-load forecast miss versus hourly EPEX day-ahead prices · trailing 30 days",
+        ),
+        st.build_table(
+            shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 110)
+        ),
         *_chart_or_note(fig, "ForecastSurprisePriceImpact.png", height=330),
-        st.note(f"Across the matched hours, a +1 GW net-load miss is associated with about {slope:+.1f} €/MWh in the fitted line (correlation {correlation:+.2f}). Positive surprise means demand exceeded forecast and/or wind and solar generation fell short. This is a contemporaneous association in the sample, not a causal or out-of-sample price forecast."),
-        st.source_note("Energy Quantified day-ahead wind, solar and consumption forecast/actual curves and German EPEX spot prices; values aligned to hourly means."),
+        st.note(
+            f"Across the matched hours, a +1 GW net-load miss is associated with about {slope:+.1f} €/MWh in the fitted line (correlation {correlation:+.2f}). Positive surprise means demand exceeded forecast and/or wind and solar generation fell short. This is a contemporaneous association in the sample, not a causal or out-of-sample price forecast."
+        ),
+        st.source_note(
+            "Energy Quantified day-ahead wind, solar and consumption forecast/actual curves and German EPEX spot prices; values aligned to hourly means."
+        ),
     ]
 
 
 def section_eq_futures(win: Window) -> List:
     """Exchange futures via Energy Quantified: forward strip of the first curve plus front-month history of all curves.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     out: List = [
         st.heading(
@@ -2181,7 +2634,13 @@ def section_eq_futures(win: Window) -> List:
     for label, curve in cfg.EQ_OHLC_CURVES.items():
         try:
             hist = EQ.get_front_month(curve).set_index("Time")["Settlement"]
-            panels.append({"title": f"{label}: front month, last 90 days", "df": hist.to_frame(label), "kind": "line"})
+            panels.append(
+                {
+                    "title": f"{label}: front month, last 90 days",
+                    "df": hist.to_frame(label),
+                    "kind": "line",
+                }
+            )
             if forward is None:
                 forward = (label, EQ.get_forward_curve(curve))
         except MissingApiKey:
@@ -2192,25 +2651,39 @@ def section_eq_futures(win: Window) -> List:
         raise RuntimeError("no futures curve available for this key")
     if forward is not None:
         label, curve_df = forward
-        parts = [curve_df[curve_df["Period"] == p].head(n) for p, n in cfg.EQ_FORWARD_STRIP.items()]
+        parts = [
+            curve_df[curve_df["Period"] == p].head(n)
+            for p, n in cfg.EQ_FORWARD_STRIP.items()
+        ]
         strip = pd.concat(parts).reset_index(drop=True)
         base = strip["Settlement"].iloc[0]
         strip["vs first %"] = 100 * (strip["Settlement"] / base - 1) if base else np.nan
         strip = strip[["Contract", "Period", "Settlement", "vs first %"]]
         shown = _fmt_cols(strip, {"Settlement": "{:,.2f}", "vs first %": "{:+.1f}%"})
-        out += [st.note(f"<b>{label}</b>: latest settlements by contract"), st.build_table(shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 90))]
-    out += _chart_or_note(st.multi_panel_chart(panels), "EqFutures.png", height=190 * len(panels) + 80)
-    return out + [st.source_note("Energy Quantified exchange settlement curves; availability depends on your subscription.")]
+        out += [
+            st.note(f"<b>{label}</b>: latest settlements by contract"),
+            st.build_table(
+                shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 90)
+            ),
+        ]
+    out += _chart_or_note(
+        st.multi_panel_chart(panels), "EqFutures.png", height=190 * len(panels) + 80
+    )
+    return out + [
+        st.source_note(
+            "Energy Quantified exchange settlement curves; availability depends on your subscription."
+        )
+    ]
 
 
 def section_epex_spot(win: Window) -> List:
     """Show subscribed hourly German EPEX spot history and the latest delivery-day profile.
 
-        Args:
-            win (Window): Report-window dictionary containing newsletter dates.
+    Args:
+        win (Window): Report-window dictionary containing newsletter dates.
 
-        Returns:
-            List: EPEX spot history chart, latest hourly table, commentary, and source note.
+    Returns:
+        List: EPEX spot history chart, latest hourly table, commentary, and source note.
     """
     spot = EQ.get_epex_spot_history().dropna(subset=["EPEX Spot"]).sort_values("Time")
     if spot.empty:
@@ -2218,7 +2691,9 @@ def section_epex_spot(win: Window) -> List:
     spot["Date"] = spot["Time"].dt.normalize()
     daily = spot.groupby("Date", as_index=False)["EPEX Spot"].mean()
     daily_history = daily.set_index("Date")[["EPEX Spot"]]
-    chart = st.multi_panel_chart([{"title": "Daily average (EUR/MWh)", "df": daily_history, "kind": "line"}])
+    chart = st.multi_panel_chart(
+        [{"title": "Daily average (EUR/MWh)", "df": daily_history, "kind": "line"}]
+    )
     latest_day = spot["Date"].max()
     latest = spot[spot["Date"] == latest_day].copy()
     latest["Hour"] = latest["Time"].dt.strftime("%H:%M")
@@ -2230,55 +2705,100 @@ def section_epex_spot(win: Window) -> List:
         f"{int((latest['EPEX Spot'] < 0).sum())} negative-price hours."
     ]
     if not prior_days.empty:
-        commentary.append(f"Daily average moved {latest['EPEX Spot'].mean() - prior_days.iloc[-1]['EPEX Spot']:+,.2f} EUR/MWh versus the prior available day.")
+        commentary.append(
+            f"Daily average moved {latest['EPEX Spot'].mean() - prior_days.iloc[-1]['EPEX Spot']:+,.2f} EUR/MWh versus the prior available day."
+        )
     return [
-        st.heading("EPEX Spot", "German day-ahead auction prices from Energy Quantified"),
+        st.heading(
+            "EPEX Spot", "German day-ahead auction prices from Energy Quantified"
+        ),
         *_chart_or_note(chart, "EqEpexSpotHistory.png"),
-        st.build_table(table, st.table_style_eurex_events, col_widths=[st.CONTENT_WIDTH / 2] * 2),
+        st.build_table(
+            table, st.table_style_eurex_events, col_widths=[st.CONTENT_WIDTH / 2] * 2
+        ),
         *st.bullets(commentary),
-        st.source_note("Energy Quantified subscribed EPEX spot curve, hourly resolution."),
+        st.source_note(
+            "Energy Quantified subscribed EPEX spot curve, hourly resolution."
+        ),
     ]
 
 
 def section_eex_settlements(win: Window) -> List:
     """Show EEX German Base and Peak settlement strips with their continuous front-month history.
 
-        Args:
-            win (Window): Report-window dictionary containing newsletter dates.
+    Args:
+        win (Window): Report-window dictionary containing newsletter dates.
 
-        Returns:
-            List: Forward contract settlement tables, front-month history chart, and source note.
+    Returns:
+        List: Forward contract settlement tables, front-month history chart, and source note.
     """
     tables, panels, tenor_frames = [], [], []
     for label, curve in cfg.EQ_EEX_OHLC_CURVES.items():
         try:
             strip = EQ.get_forward_curve(curve)
-            history = EQ.get_front_month(curve, days=90, period="month", front=1).set_index("Time")["Settlement"]
+            history = EQ.get_front_month(
+                curve, days=90, period="month", front=1
+            ).set_index("Time")["Settlement"]
         except MissingApiKey:
             raise
         except Exception as exc:  # noqa: BLE001 - handle each product independently
             logger.warning("EEX settlement curve '%s' skipped: %s", label, exc)
             continue
-        panels.append({"title": f"{label}: continuous front month (90 days)", "df": history.to_frame(label), "kind": "line"})
-        chosen = pd.concat([strip[strip["Period"] == p].head(n) for p, n in cfg.EQ_FORWARD_STRIP.items()], ignore_index=True)
+        panels.append(
+            {
+                "title": f"{label}: continuous front month (90 days)",
+                "df": history.to_frame(label),
+                "kind": "line",
+            }
+        )
+        chosen = pd.concat(
+            [
+                strip[strip["Period"] == p].head(n)
+                for p, n in cfg.EQ_FORWARD_STRIP.items()
+            ],
+            ignore_index=True,
+        )
         if chosen.empty:
             continue
         tenor = chosen[["Contract", "Period", "Start", "Settlement"]].copy()
-        tenor["Tenor"] = tenor["Contract"].astype(str) + " · " + tenor["Period"].astype(str)
+        tenor["Tenor"] = (
+            tenor["Contract"].astype(str) + " · " + tenor["Period"].astype(str)
+        )
         tenor["Product"] = label
         tenor_frames.append(tenor)
         near = strip.loc[strip["Period"] == "Month", "Settlement"]
-        chosen["vs front month %"] = 100 * (chosen["Settlement"] / near.iloc[0] - 1) if not near.empty and near.iloc[0] else np.nan
-        shown = _fmt_cols(chosen[["Contract", "Period", "Settlement", "vs front month %"]], {"Settlement": "{:,.2f}", "vs front month %": "{:+.1f}%"})
-        tables += [st.note(f"<b>{label}</b>: latest available settlements by delivery contract"), st.build_table(shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 90))]
+        chosen["vs front month %"] = (
+            100 * (chosen["Settlement"] / near.iloc[0] - 1)
+            if not near.empty and near.iloc[0]
+            else np.nan
+        )
+        shown = _fmt_cols(
+            chosen[["Contract", "Period", "Settlement", "vs front month %"]],
+            {"Settlement": "{:,.2f}", "vs front month %": "{:+.1f}%"},
+        )
+        tables += [
+            st.note(
+                f"<b>{label}</b>: latest available settlements by delivery contract"
+            ),
+            st.build_table(
+                shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 90)
+            ),
+        ]
     if not panels:
-        raise RuntimeError("no configured EEX Base/Peak settlement curves are available for this key")
+        raise RuntimeError(
+            "no configured EEX Base/Peak settlement curves are available for this key"
+        )
     tenor_chart = None
     if tenor_frames:
         tenor_data = pd.concat(tenor_frames, ignore_index=True).sort_values("Start")
         tenor_chart = st.line_chart(
-            tenor_data, "Tenor", "Settlement", "Product", markers=True,
-            end_labels=False, title_y="EUR/MWh",
+            tenor_data,
+            "Tenor",
+            "Settlement",
+            "Product",
+            markers=True,
+            end_labels=False,
+            title_y="EUR/MWh",
         )
         tenor_chart.update_xaxes(
             categoryorder="array",
@@ -2286,29 +2806,46 @@ def section_eex_settlements(win: Window) -> List:
             title_text="Delivery tenor",
         )
     return [
-        st.heading("EEX Settlements", "German Base and Peak futures; current tenor curves and settlement history"),
-        *(_chart_or_note(tenor_chart, "EexTenorCurves.png", height=390) if tenor_chart is not None else []),
+        st.heading(
+            "EEX Settlements",
+            "German Base and Peak futures; current tenor curves and settlement history",
+        ),
+        *(
+            _chart_or_note(tenor_chart, "EexTenorCurves.png", height=390)
+            if tenor_chart is not None
+            else []
+        ),
         *tables,
-        *_chart_or_note(st.multi_panel_chart(panels), "EqEexSettlementHistory.png", height=190 * len(panels) + 80),
-        st.source_note("Energy Quantified EEX OHLC curves; latest listed settlements and continuous front-month history."),
+        *_chart_or_note(
+            st.multi_panel_chart(panels),
+            "EqEexSettlementHistory.png",
+            height=190 * len(panels) + 80,
+        ),
+        st.source_note(
+            "Energy Quantified EEX OHLC curves; latest listed settlements and continuous front-month history."
+        ),
     ]
 
 
 def section_power_benchmarks(win: Window) -> List:
     """Compare EEX German Base and Peak front-month price proxies with EPEX spot context.
 
-        Args:
-            win (Window): Report-window dictionary containing newsletter dates.
+    Args:
+        win (Window): Report-window dictionary containing newsletter dates.
 
-        Returns:
-            List: Indexed return-history chart above the benchmark metrics table and methodology notes.
+    Returns:
+        List: Indexed return-history chart above the benchmark metrics table and methodology notes.
     """
     series = {}
     failures = []
     for label, curve in cfg.EQ_EEX_OHLC_CURVES.items():
         try:
-            history = EQ.get_front_month(curve, days=cfg.EQ_POWER_BENCHMARK_DAYS, period="month", front=1)
-            series[label] = history.set_index("Time")["Settlement"].dropna().sort_index()
+            history = EQ.get_front_month(
+                curve, days=cfg.EQ_POWER_BENCHMARK_DAYS, period="month", front=1
+            )
+            series[label] = (
+                history.set_index("Time")["Settlement"].dropna().sort_index()
+            )
         except MissingApiKey:
             raise
         except Exception as exc:  # noqa: BLE001 - retain usable benchmark series
@@ -2342,11 +2879,19 @@ def section_power_benchmarks(win: Window) -> List:
 
     chart_title = "Indexed price (first close = 100)"
     if indexed.empty:
-        indexed = price.subtract(price.apply(lambda column: column.dropna().iloc[0], axis=0), axis="columns")
+        indexed = price.subtract(
+            price.apply(lambda column: column.dropna().iloc[0], axis=0), axis="columns"
+        )
         chart_title = "Cumulative price change (EUR/MWh)"
     chart = st.line_chart(
-        indexed.reset_index(names="Date").melt("Date", var_name="Benchmark", value_name="Index"),
-        "Date", "Index", "Benchmark", end_labels=True, title_y=chart_title,
+        indexed.reset_index(names="Date").melt(
+            "Date", var_name="Benchmark", value_name="Index"
+        ),
+        "Date",
+        "Index",
+        "Benchmark",
+        end_labels=True,
+        title_y=chart_title,
     )
     latest = price.dropna(how="all").index.max()
     periods = {
@@ -2357,37 +2902,48 @@ def section_power_benchmarks(win: Window) -> List:
     rows = []
     for name in price:
         values = price[name].dropna().sort_index()
+
         def period_return(start: pd.Timestamp) -> float:
             """Return close-to-close percentage change for the requested period when both prices are positive.
 
-                Args:
-                    start (pd.Timestamp): Inclusive beginning of the requested date or time range.
+            Args:
+                start (pd.Timestamp): Inclusive beginning of the requested date or time range.
 
-                Returns:
-                    float: float: Result described above.
+            Returns:
+                float: float: Result described above.
             """
             before, after = values[values.index < start], values[values.index >= start]
-            if before.empty or after.empty or before.iloc[-1] <= 0 or after.iloc[-1] <= 0:
+            if (
+                before.empty
+                or after.empty
+                or before.iloc[-1] <= 0
+                or after.iloc[-1] <= 0
+            ):
                 return np.nan
             return after.iloc[-1] / before.iloc[-1] - 1
+
         returns = values.pct_change().replace([np.inf, -np.inf], np.nan).dropna()
         vol = returns.tail(90).std() * np.sqrt(252) if len(returns) > 1 else np.nan
         max_dd = np.nan
         if len(values) > 1 and (values > 0).all():
             wealth = values / values.iloc[0]
             max_dd = (wealth / wealth.cummax() - 1).min()
-        rows.append({
-            "Benchmark": name,
-            **{period: period_return(start) for period, start in periods.items()},
-            "90d vol.": vol,
-            "Max DD": max_dd,
-            "Latest (€/MWh)": values.iloc[-1],
-        })
+        rows.append(
+            {
+                "Benchmark": name,
+                **{period: period_return(start) for period, start in periods.items()},
+                "90d vol.": vol,
+                "Max DD": max_dd,
+                "Latest (€/MWh)": values.iloc[-1],
+            }
+        )
     table = pd.DataFrame(rows)
     shown = table.copy()
     for col in ["1M", "YTD", "1Y", "90d vol.", "Max DD"]:
         shown[col] = shown[col].map(lambda v: f"{v:+.1%}" if pd.notna(v) else "—")
-    shown["Latest (€/MWh)"] = shown["Latest (€/MWh)"].map(lambda v: f"{v:,.2f}" if pd.notna(v) else "—")
+    shown["Latest (€/MWh)"] = shown["Latest (€/MWh)"].map(
+        lambda v: f"{v:,.2f}" if pd.notna(v) else "—"
+    )
     notes = [
         "EEX figures use continuous front-month settlement changes; the available series does not simulate a specified roll schedule, collateral interest, or transaction costs.",
         "EPEX daily average is a spot-price comparator, not an investable futures return. Returns are omitted when a period starts at or crosses zero.",
@@ -2397,27 +2953,40 @@ def section_power_benchmarks(win: Window) -> List:
     if failures:
         notes.append("Unavailable series omitted: " + ", ".join(failures) + ".")
     return [
-        st.heading("Power Trading Benchmarks", "German Base and Peak front-month futures, with EPEX spot context"),
+        st.heading(
+            "Power Trading Benchmarks",
+            "German Base and Peak front-month futures, with EPEX spot context",
+        ),
         *_chart_or_note(chart, "PowerTradingBenchmarks.png", height=390),
-        st.build_table(shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 110)),
-        st.note("Price-return proxies, not fully collateralised total returns. Volatility is annualised from daily percentage changes; maximum drawdown uses each available series history."),
+        st.build_table(
+            shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 110)
+        ),
+        st.note(
+            "Price-return proxies, not fully collateralised total returns. Volatility is annualised from daily percentage changes; maximum drawdown uses each available series history."
+        ),
         *st.bullets(notes),
-        st.source_note("Energy Quantified EEX OHLC settlement curves and subscribed German EPEX spot curve."),
+        st.source_note(
+            "Energy Quantified EEX OHLC settlement curves and subscribed German EPEX spot curve."
+        ),
     ]
+
+
 def section_economic_calendar(win: Window) -> List:
     """Upcoming macro releases from today through the daily horizon.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     cal = MACRO.get_economic_calendar(start_date=win["today"])
     if cal.empty:
         return [
             st.heading("Economic Calendar: Releases", "Upcoming macro events"),
-            st.note("No high or middle-importance releases returned for the reporting window."),
+            st.note(
+                "No high or middle-importance releases returned for the reporting window."
+            ),
             st.source_note("TradingView economic calendar."),
         ]
     cols = [c for c in cfg.ECON_CALENDAR_COLUMNS if c in cal.columns]
@@ -2463,11 +3032,11 @@ def section_economic_calendar(win: Window) -> List:
 def section_performance(win: Window) -> List:
     """Asset class performance tables (one block per group in config).
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     out: List = [st.heading("Performance: Major Asset Classes")]
     for group in cfg.PERFORMANCE_GROUPS:
@@ -2484,8 +3053,14 @@ def section_performance(win: Window) -> List:
     equity_universes = [
         ("Region", cfg.YF_GLOBAL_STOCKS_DICT),
         ("Sector", cfg.YF_SECTORS_DICT),
-        ("Style", {name: ticker for name, ticker in cfg.YF_SMART_BETA.items()
-                   if name not in {"Inflation", "Deflation"}}),
+        (
+            "Style",
+            {
+                name: ticker
+                for name, ticker in cfg.YF_SMART_BETA.items()
+                if name not in {"Inflation", "Deflation"}
+            },
+        ),
         ("Factor", cfg.FACTOR_TICKERS),
     ]
     league_tickers: Dict[str, str] = {}
@@ -2498,16 +3073,40 @@ def section_performance(win: Window) -> List:
             league_tickers[f"{name} ({category})"] = ticker
     league = MARKET.get_performance_table(league_tickers).reset_index(names="ETF")
     if not league.empty:
-        league = league.sort_values("YtD %", ascending=False, na_position="last").head(20).copy()
+        league = (
+            league.sort_values("YtD %", ascending=False, na_position="last")
+            .head(20)
+            .copy()
+        )
         league.insert(0, "Rank", range(1, len(league) + 1))
-        league = league.rename(columns={"Ticker": "Symbol", "1-Day %": "1D", "7-Day %": "7D", "30-Day %": "30D", "YtD %": "YTD"})
+        league = league.rename(
+            columns={
+                "Ticker": "Symbol",
+                "1-Day %": "1D",
+                "7-Day %": "7D",
+                "30-Day %": "30D",
+                "YtD %": "YTD",
+            }
+        )
         league = league[["Rank", "ETF", "Symbol", "1D", "7D", "30D", "YTD"]]
         for column in ["1D", "7D", "30D", "YTD"]:
-            league[column] = league[column].map(lambda value: f"{value:+.1f}%" if pd.notna(value) else "—")
+            league[column] = league[column].map(
+                lambda value: f"{value:+.1f}%" if pd.notna(value) else "—"
+            )
         out += [
-            st.heading("ETF League Table", "Top 20 equity ETFs by year-to-date return · adjusted-price performance"),
-            st.build_table(league, st.table_style_eurex_events, col_widths=_equal_widths(league, 0.40 * inch), wrap_cols=["ETF"]),
-            st.note("Universe combines regional equity, sector, style and factor ETFs. Duplicate tickers are listed once; ETFs without a valid YTD return rank below available observations."),
+            st.heading(
+                "ETF League Table",
+                "Top 20 equity ETFs by year-to-date return · adjusted-price performance",
+            ),
+            st.build_table(
+                league,
+                st.table_style_eurex_events,
+                col_widths=_equal_widths(league, 0.40 * inch),
+                wrap_cols=["ETF"],
+            ),
+            st.note(
+                "Universe combines regional equity, sector, style and factor ETFs. Duplicate tickers are listed once; ETFs without a valid YTD return rank below available observations."
+            ),
         ]
     return out + [st.source_note("Yahoo Finance (ETF proxies).")]
 
@@ -2515,41 +3114,70 @@ def section_performance(win: Window) -> List:
 def section_factor_olympics(win: Window) -> List:
     """Rank long-only equity factor ETF proxies by YTD return and chart their historical performance.
 
-        Args:
-            win (Window): Report-window dictionary containing newsletter dates.
+    Args:
+        win (Window): Report-window dictionary containing newsletter dates.
 
-        Returns:
-            List: Ranked factor return table and indexed adjusted-price history chart.
+    Returns:
+        List: Ranked factor return table and indexed adjusted-price history chart.
     """
     history, summary = MARKET.get_factor_olympics()
     if summary.empty or history.empty:
-        return [st.heading("Factor Olympics"), st.note("No equity factor history is available.")]
+        return [
+            st.heading("Factor Olympics"),
+            st.note("No equity factor history is available."),
+        ]
     shown = summary.copy()
-    for column in ["1M", "3M", "YTD", "1Y", "3Y ann.", "5Y ann.", "Max DD", "Volatility"]:
+    for column in [
+        "1M",
+        "3M",
+        "YTD",
+        "1Y",
+        "3Y ann.",
+        "5Y ann.",
+        "Max DD",
+        "Volatility",
+    ]:
         if column in shown:
-            shown[column] = shown[column].map(lambda v: f"{v:+.1%}" if pd.notna(v) else "—")
+            shown[column] = shown[column].map(
+                lambda v: f"{v:+.1%}" if pd.notna(v) else "—"
+            )
     chart = st.line_chart(
-        history, "Date", "Index", "Factor", end_labels=True,
+        history,
+        "Date",
+        "Index",
+        "Factor",
+        end_labels=True,
         title_y="Adjusted-price index (first close = 100)",
     )
     return [
-        st.heading("Factor Olympics", "YTD leaders, with up to five years of return history"),
-        st.build_table(shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 110), wrap_cols=["Factor"]),
+        st.heading(
+            "Factor Olympics", "YTD leaders, with up to five years of return history"
+        ),
+        st.build_table(
+            shown,
+            st.table_style_eurex_events,
+            col_widths=_equal_widths(shown, 110),
+            wrap_cols=["Factor"],
+        ),
         Spacer(1, 8),
         *_chart_or_note(chart, "FactorOlympics.png"),
-        st.note("Returns include ETF distributions through adjusted prices. Annualised columns are CAGRs; Max DD is peak-to-trough over available history."),
-        st.source_note("Yahoo Finance ETF proxies: small cap IWM, large cap IVV, momentum MTUM, value VLUE, quality QUAL, low volatility USMV, profitability SPHQ; SPY is the broad-market comparator. Long-only proxies, not academic long-short factor portfolios."),
+        st.note(
+            "Returns include ETF distributions through adjusted prices. Annualised columns are CAGRs; Max DD is peak-to-trough over available history."
+        ),
+        st.source_note(
+            "Yahoo Finance ETF proxies: small cap IWM, large cap IVV, momentum MTUM, value VLUE, quality QUAL, low volatility USMV, profitability SPHQ; SPY is the broad-market comparator. Long-only proxies, not academic long-short factor portfolios."
+        ),
     ]
 
 
 def section_yield_curve(win: Window) -> List:
     """Euro-area yield curve chart (ECB), now vs 1M and 6M ago.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     _, plot = MACRO.get_ecb_yield_curve()
     fig = st.line_chart(
@@ -2572,46 +3200,61 @@ def section_yield_curve(win: Window) -> List:
 def section_ecb_stress(win: Window) -> List:
     """Chart the ECB's daily euro-area Composite Indicator of Systemic Stress.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: Flowables containing the current reading, recent change, and history chart.
+    Returns:
+        List: Flowables containing the current reading, recent change, and history chart.
     """
     history = MACRO.get_ecb_stress_indicator()
     ciss_source = history.attrs.get("data_source", "ECB Data Portal")
     recent = history.tail(260).copy()
     latest = history.iloc[-1]
     prior = history[history["Date"] <= latest["Date"] - pd.Timedelta(days=30)]
-    month_change = latest["CISS"] - prior.iloc[-1]["CISS"] if not prior.empty else float("nan")
+    month_change = (
+        latest["CISS"] - prior.iloc[-1]["CISS"] if not prior.empty else float("nan")
+    )
     percentile = (history.tail(260)["CISS"] <= latest["CISS"]).mean() * 100
     chart = recent.rename(columns={"CISS": "Systemic Stress"})
     fig = st.line_chart(
         chart, "Date", "Systemic Stress", None, end_labels=False, title_y="Index (0–1)"
     )
-    summary = pd.DataFrame([{
-        "Latest date": latest["Date"].strftime("%d %b %Y"),
-        "CISS": f"{latest['CISS']:.3f}",
-        "1M change": f"{month_change:+.3f}" if pd.notna(month_change) else "n/a",
-        "1Y percentile": f"{percentile:.0f}",
-    }])
+    summary = pd.DataFrame(
+        [
+            {
+                "Latest date": latest["Date"].strftime("%d %b %Y"),
+                "CISS": f"{latest['CISS']:.3f}",
+                "1M change": f"{month_change:+.3f}"
+                if pd.notna(month_change)
+                else "n/a",
+                "1Y percentile": f"{percentile:.0f}",
+            }
+        ]
+    )
     return [
-        st.heading("ECB Systemic Stress (CISS)", "Daily euro-area financial-market stress indicator"),
+        st.heading(
+            "ECB Systemic Stress (CISS)",
+            "Daily euro-area financial-market stress indicator",
+        ),
         *_chart_or_note(fig, "ECBSystemicStress.png"),
         st.build_table(summary, st.table_style_eurex_events),
-        st.note("Higher CISS readings indicate greater joint stress across financial intermediaries, money, equity, bond and FX markets. The percentile compares the latest reading with roughly one year of observations."),
-        st.source_note(f"{ciss_source}, New Composite Indicator of Systemic Stress (CISS), euro area, daily. Updated with the previous day's data."),
+        st.note(
+            "Higher CISS readings indicate greater joint stress across financial intermediaries, money, equity, bond and FX markets. The percentile compares the latest reading with roughly one year of observations."
+        ),
+        st.source_note(
+            f"{ciss_source}, New Composite Indicator of Systemic Stress (CISS), euro area, daily. Updated with the previous day's data."
+        ),
     ]
 
 
 def section_bund_futures(win: Window) -> List:
     """German curve: Bund / Schatz / Bobl futures (MarketWatch) or, by default, government bond ETF proxies (Yahoo).
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     if cfg.BUND_FUTURES_SOURCE == "marketwatch":
         data, labels = [], []
@@ -2657,11 +3300,11 @@ def section_bund_futures(win: Window) -> List:
 def section_credit(win: Window) -> List:
     """Sovereign ratings, curve formations and corporate credit spreads.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     spreads = _fmt_cols(
         MACRO.get_credit_spreads(),
@@ -2702,11 +3345,11 @@ def section_credit(win: Window) -> List:
 def section_eurex_stats(win: Window) -> List:
     """Eurex deliverable bonds table and daily statistics chart.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     out: List = [st.heading("Eurex: Deliverable Bonds")]
     bonds = filter_deliverable_bonds(
@@ -2728,11 +3371,11 @@ def section_eurex_stats(win: Window) -> List:
 def section_bond_issuance(win: Window) -> List:
     """Upcoming German federal securities auctions.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     cal = MACRO.get_german_bond_issuance()
     cal = cal[cal["Tender"] >= win["today"]].head(cfg.GER_ISSUANCE_ROWS).copy()
@@ -2753,11 +3396,11 @@ def section_bond_issuance(win: Window) -> List:
 def section_euribor(win: Window) -> List:
     """Current Euribor fixings.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            List: List of output flowables or records described above.
+    Returns:
+        List: List of output flowables or records described above.
     """
     return [
         st.heading("Euribor Rates"),
@@ -2772,7 +3415,10 @@ SECTION_BUILDERS: Dict[str, Tuple[str, Callable[[Window], List]]] = {
     "energy_spreads": ("Energy Spreads", section_energy_spreads),
     "power_dayahead": ("Power: German Day-Ahead", section_power_dayahead),
     "power_generation": ("Power: German Generation Mix", section_power_generation),
-    "power_transition_capture": ("Power: Transition & Capture", section_power_transition_capture),
+    "power_transition_capture": (
+        "Power: Transition & Capture",
+        section_power_transition_capture,
+    ),
     "fuel_prices": ("German Fuel Prices", section_fuel_prices),
     "energy_risk": ("Risk Monitor & Correlations", section_energy_risk),
     "ecb_stress": ("ECB Systemic Stress (CISS)", section_ecb_stress),
@@ -2801,7 +3447,10 @@ SECTION_BUILDERS: Dict[str, Tuple[str, Callable[[Window], List]]] = {
     "entsoe_outages": ("Power: Generation Outages", section_entsoe_outages),
     "eq_forecasts": ("Power: Energy Quantified", section_eq_forecasts),
     "eq_accuracy": ("Power: Model Accuracy", section_eq_accuracy),
-    "forecast_surprise": ("Power: Forecast Surprise & Price Impact", section_forecast_surprise),
+    "forecast_surprise": (
+        "Power: Forecast Surprise & Price Impact",
+        section_forecast_surprise,
+    ),
     "eq_futures": ("Power, Gas & Carbon Futures", section_eq_futures),
     "epex_spot": ("EPEX Spot", section_epex_spot),
     "eex_settlements": ("EEX Settlements", section_eex_settlements),
@@ -2830,11 +3479,11 @@ class ReportFiles(NamedTuple):
 def build_report(win: Window) -> ReportFiles:
     """Run all enabled sections and write PDF, HTML body and .eml draft to the archive folder.
 
-        Args:
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            ReportFiles: ReportFiles: Result described above.
+    Returns:
+        ReportFiles: ReportFiles: Result described above.
     """
     built: List[Tuple[str, List]] = []
     for name in cfg.ENABLED_SECTIONS:
@@ -2874,7 +3523,9 @@ def build_report(win: Window) -> ReportFiles:
         bottomMargin=0.8 * inch,
     ).build(story, onFirstPage=first, onLaterPages=later)
     if not pdf_path.is_file() or pdf_path.stat().st_size < 1024:
-        raise RuntimeError(f"Generated PDF is missing or unexpectedly small: {pdf_path}")
+        raise RuntimeError(
+            f"Generated PDF is missing or unexpectedly small: {pdf_path}"
+        )
     with pdf_path.open("rb") as pdf_file:
         if pdf_file.read(5) != b"%PDF-":
             raise RuntimeError(f"Generated file is not a valid PDF: {pdf_path}")
@@ -2886,9 +3537,7 @@ def build_report(win: Window) -> ReportFiles:
     for max_rows in (
         cfg.HTML_ROW_STEPS
     ):  # shrink long tables until the e-mail HTML stays below Gmail's clipping limit
-        html = st.html_report(
-            built, cw_label, win["date_label"], preheader, max_rows
-        )
+        html = st.html_report(built, cw_label, win["date_label"], preheader, max_rows)
         if (
             len(
                 re.sub(r"@@IMG:[^@]*@@", "cid:chart00000@newsletter", html).encode(
@@ -2929,15 +3578,15 @@ def build_report(win: Window) -> ReportFiles:
 def send_newsletter(files: ReportFiles, win: Window) -> None:
     """Send the HTML newsletter (inline charts) with the PDF attached.
 
-        1. If your own `email_client.send_email` exists it is called (ADAPT the keyword names below to its API).
-        2. Otherwise, if config.SMTP_HOST is set, the built-in SMTP sender is used.
+    1. If your own `email_client.send_email` exists it is called (ADAPT the keyword names below to its API).
+    2. Otherwise, if config.SMTP_HOST is set, the built-in SMTP sender is used.
 
-        Args:
-            files (ReportFiles): Value used to control or describe files for this operation.
-            win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+    Args:
+        files (ReportFiles): Value used to control or describe files for this operation.
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
 
-        Returns:
-            None: None. Performs the documented operation without returning a value.
+    Returns:
+        None: None. Performs the documented operation without returning a value.
     """
     subject = email_subject(win)
     attachments = [files.pdf] if cfg.EMAIL_ATTACH_PDF else []
@@ -3003,11 +3652,11 @@ def send_newsletter(files: ReportFiles, win: Window) -> None:
 def main() -> None:
     """CLI entry point: build the report and optionally send it.
 
-        Args:
-            None: No caller-supplied arguments.
+    Args:
+        None: No caller-supplied arguments.
 
-        Returns:
-            None: None. Performs the documented operation without returning a value.
+    Returns:
+        None: None. Performs the documented operation without returning a value.
     """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
