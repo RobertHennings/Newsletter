@@ -601,11 +601,11 @@ def section_fuel_prices(win: Window) -> List:
             subplot_titles=[f"Prices in {unit}" for unit in unit_order], vertical_spacing=0.12,
         )
         series_colors = {
-            "Eurosuper 95 (E5 proxy)": "#2864a5",
-            "Automotive diesel": "#dd784e",
-            "Heating oil": "#29977e",
-            "Motor LPG": "#8c64aa",
-            "Fuel oil (standard grade)": "#a66b32",
+            "Eurosuper 95 (E5 proxy)": cfg.NAVY,
+            "Automotive diesel": cfg.BRAND_COLOR,
+            "Heating oil": cfg.TEAL,
+            "Motor LPG": cfg.ORANGE,
+            "Fuel oil (standard grade)": cfg.THEME["neutral"],
         }
         for row_idx, unit in enumerate(unit_order, start=1):
             for fuel, series in history[history["Unit"] == unit].groupby("Fuel"):
@@ -623,11 +623,12 @@ def section_fuel_prices(win: Window) -> List:
                     bgcolor=color, bordercolor=color, borderpad=4,
                     font=dict(color="white", size=9), row=row_idx, col=1,
                 )
+        st.style_figure(chart)
         chart.update_layout(
-            title=f"Fuel prices · {geography} · weekly history including taxes",
-            xaxis_title="", legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
-            margin=dict(l=45, r=25, t=85, b=25), hovermode="x unified",
-            height=230 * len(unit_order) + 115,
+            title=dict(text=f"Fuel prices · {geography} · weekly history including taxes", font=dict(color=cfg.NAVY, size=15)),
+            xaxis_title="", legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0, title_text=""),
+            margin=dict(l=55, r=35, t=80, b=35), hovermode="x unified",
+            height=300 * len(unit_order) + 150,
         )
         for row_idx, unit in enumerate(unit_order, start=1):
             chart.update_yaxes(title_text=unit, tickformat=".2f", rangemode="tozero", row=row_idx, col=1)
@@ -636,7 +637,7 @@ def section_fuel_prices(win: Window) -> List:
             if geography == "EU average"
             else "The chart shows the German national series."
         )
-        chart_height = 230 * len(unit_order) + 115
+        chart_height = 300 * len(unit_order) + 150
         blocks.extend([
             st.note(f"Commission weekly history: {', '.join(history['Fuel'].drop_duplicates())}. {history_scope} Eurosuper 95 is a proxy for E5; the source does not publish a separate E10 series. EUR/litre and EUR/tonne products are plotted in separate panels."),
             *_chart_or_note(chart, "FuelPriceHistory.png", height=chart_height),
