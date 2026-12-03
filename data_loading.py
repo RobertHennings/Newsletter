@@ -2347,7 +2347,6 @@ class TankerkoenigLoader(BaseLoader):
             raise RuntimeError("Tankerkoenig returned no fuel statistics")
         return pd.DataFrame(rows)
 
-
 class InfraNodeFuelLoader(BaseLoader):
     """City-level fuel-price snapshot through the keyless InfraNode endpoint."""
 
@@ -2397,6 +2396,115 @@ class InfraNodeFuelLoader(BaseLoader):
         if not rows:
             raise RuntimeError(f"InfraNode returned no open-station fuel prices for {city_name} (source status: {status})")
         return pd.DataFrame(rows)
+
+
+class EuropeanCommissionFuelHistoryLoader(BaseLoader):
+    """Historical weekly German retail fuel prices from the European Commission."""
+
+    HISTORY_URL = (
+        "https://energy.ec.europa.eu/document/download/906e60ca-8b6a-44e7-8589-652854d2fd3f_en"
+        "?filename=Weekly_Oil_Bulletin_Prices_History_maticni_4web.xlsx"
+    )
+
+    @cached
+    def get_fuel_price_history(self, country: str = "Germany") -> pd.DataFrame:
+        """Load weekly historical Eurosuper 95 and diesel prices including taxes.
+
+        The Commission workbook is refreshed weekly and covers historical prices from 2005 onward.
+        Eurosuper 95 is the closest comparable petrol series to German E5; the workbook has no
+        separate E10 series. The result is a long-form frame with Date, Fuel, EUR/l.
+
+        Args:
+            country (str, optional): Country name or code to select. Defaults to Germany.
+
+        Returns:
+            pd.DataFrame: Weekly date, fuel name and retail price in EUR per litre.
+        """
+        response = self.http_get(self.HISTORY_URL, timeout=45)
+        workbook = pd.ExcelFile(BytesIO(response.content))
+        selected = []
+        for sheet in workbook.sheet_names:
+            # The history workbook includes multiple subject sheets; only taxed price data
+            # are suitable for comparison with pump prices.
+            if "price" not in sheet.lower() or "tax" not in sheet.lower():
+                continue
+            raw = pd.read_excel(workbook, sheet_name=sheet, header=None)
+            if raw.empty:
+                continue
+            frame = self._extract_country_price_table(raw, country)
+            if frame is not None:
+                selected.append(frame)
+        if not selected:
+            raise RuntimeError(f"European Commission workbook contains no taxed price data for {country}")
+        result = pd.concat(selected, ignore_index=True).drop_duplicates(["Date", "Fuel"])
+        raw_dates = pd.to_numeric(result["Date"], errors="coerce")
+        if raw_dates.notna().any() and raw_dates.median() > 10000:
+            result["Date"] = pd.Timestamp("1899-12-30") + pd.to_timedelta(raw_dates, unit="D")
+        else:
+            result["Date"] = pd.to_datetime(result["Date"], errors="coerce")
+        result["EUR/l"] = pd.to_numeric(result["EUR/l"], errors="coerce")
+        result = result.dropna(subset=["Date", "EUR/l"])
+        # Commission workbook price tables commonly report EUR/1,000 litres.
+        if not result.empty and result["EUR/l"].median() > 10:
+            result["EUR/l"] = result["EUR/l"] / 1000
+        result = result.sort_values(["Date", "Fuel"])
+        if result.empty:
+            raise RuntimeError(f"European Commission fuel-price history is empty for {country}")
+        return result.reset_index(drop=True)
+
+    @staticmethod
+    def _extract_country_price_table(raw: pd.DataFrame, country: str) -> Optional[pd.DataFrame]:
+        """Extract common wide or tidy layouts used in Commission workbook sheets."""
+        # Tidy exports: date, country, product and value appear as named columns.
+        for header_row in range(min(12, len(raw))):
+            labels = [str(value).strip().lower() for value in raw.iloc[header_row].tolist()]
+            date_col = next((i for i, label in enumerate(labels) if "date" in label or "week" in label), None)
+            country_col = next((i for i, label in enumerate(labels) if "country" in label or "geo" in label), None)
+            product_col = next((i for i, label in enumerate(labels) if "product" in label or "fuel" in label), None)
+            value_col = next((i for i, label in enumerate(labels) if "price" in label or "value" in label), None)
+            if None in (date_col, country_col, product_col, value_col):
+                continue
+            body = raw.iloc[header_row + 1:].copy()
+            body.columns = labels
+            country_values = body.iloc[:, country_col].astype(str).str.strip().str.casefold()
+            body = body.loc[country_values.eq(country.casefold())]
+            product_values = body.iloc[:, product_col].astype(str).str.casefold()
+            rows = []
+            for idx, row in body.iterrows():
+                product = product_values.loc[idx]
+                if "eurosuper" in product or "euro-super" in product:
+                    fuel = "Eurosuper 95 (E5 proxy)"
+                elif "diesel" in product or "automotive gas oil" in product:
+                    fuel = "Diesel"
+                else:
+                    continue
+                rows.append({"Date": row.iloc[date_col], "Fuel": fuel, "EUR/l": row.iloc[value_col]})
+            if rows:
+                return pd.DataFrame(rows)
+
+        # Multi-level wide layout: country and product labels are spread over the
+        # first few header rows, while weekly dates begin in column A.
+        header_rows = min(6, len(raw))
+        headers = raw.iloc[:header_rows].copy().ffill(axis=1)
+        rows = []
+        country_key = country.casefold()
+        country_aliases = {country_key, "deutschland" if country_key == "germany" else country_key}
+        for col in range(1, raw.shape[1]):
+            labels = " ".join(str(v).strip().casefold() for v in headers.iloc[:, col] if pd.notna(v))
+            is_germany = any(alias in labels for alias in country_aliases) or (country_key == "germany" and " de " in f" {labels} ")
+            if not is_germany:
+                continue
+            if "eurosuper" in labels or "euro-super" in labels or "euro-super 95" in labels:
+                fuel = "Eurosuper 95 (E5 proxy)"
+            elif "diesel" in labels or "automotive gas oil" in labels:
+                fuel = "Diesel"
+            else:
+                continue
+            for _, row in raw.iloc[header_rows:].iterrows():
+                rows.append({"Date": row.iloc[0], "Fuel": fuel, "EUR/l": row.iloc[col]})
+        if rows:
+            return pd.DataFrame(rows)
+        return None
 
 
 class EntsoeLoader(BaseLoader):

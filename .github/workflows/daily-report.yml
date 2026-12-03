@@ -49,6 +49,7 @@ jobs:
           ENTSOE_API_KEY: ${{ secrets.ENTSOE_API_KEY }}
           EQ_API_KEY: ${{ secrets.EQ_API_KEY }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          TANKERKOENIG_API_KEY: ${{ secrets.TANKERKOENIG_API_KEY }}
         run: python Newsletter.py
 
       - name: Commit generated PDF reports

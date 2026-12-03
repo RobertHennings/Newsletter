@@ -57,6 +57,7 @@ EQ = dl.EnergyQuantifiedLoader.from_config(cfg)
 REBASE = dl.RebaseEnergyLoader.from_config(cfg)
 TANKERKOENIG = dl.TankerkoenigLoader.from_config(cfg)
 INFRANODE_FUEL = dl.InfraNodeFuelLoader.from_config(cfg)
+EU_FUEL_HISTORY = dl.EuropeanCommissionFuelHistoryLoader.from_config(cfg)
 
 Window = Dict[str, Any]  # output of util.get_report_window
 
@@ -558,32 +559,63 @@ def section_fuel_prices(win: Window) -> List:
     Returns:
         List: Report flowables for current nationwide pump-price statistics.
     """
+    blocks = [st.heading("German Fuel Prices", "Current pump prices and long-run weekly history")]
     try:
-        prices = TANKERKOENIG.get_fuel_price_stats()
-        source = "Tankerkönig nationwide"
-        location = "Germany"
-        fallback_note = []
-    except Exception as tanker_error:  # noqa: BLE001 - use the keyless city feed while Tankerkönig access is unavailable
-        prices = INFRANODE_FUEL.get_fuel_price_stats()
+        national_prices = TANKERKOENIG.get_fuel_price_stats()
+        national_shown = _fmt_cols(national_prices, {
+            "Mean EUR/l": "{:,.3f}", "Median EUR/l": "{:,.3f}",
+            "Min EUR/l": "{:,.3f}", "Max EUR/l": "{:,.3f}", "Stations": "{:,.0f}",
+        }).fillna("—")
+        national_as_of = pd.Timestamp(national_prices["Updated"].iloc[0]).strftime("%d %b %Y, %H:%M %Z") if national_prices["Updated"].notna().any() else "latest reported snapshot"
+        blocks.extend([
+            st.note(f"<b>Germany-wide snapshot</b> · Tankerkönig · {national_as_of}"),
+            st.build_table(national_shown[["Fuel", "Mean EUR/l", "Median EUR/l", "Min EUR/l", "Max EUR/l", "Stations"]],
+                           st.table_style_eurex_events, col_widths=_equal_widths(national_shown[["Fuel", "Mean EUR/l", "Median EUR/l", "Min EUR/l", "Max EUR/l", "Stations"]], 100)),
+        ])
+    except Exception as tanker_error:  # noqa: BLE001 - keep the local keyless Kiel snapshot available
+        blocks.append(st.note(f"Germany-wide Tankerkönig statistics are unavailable ({type(tanker_error).__name__})."))
+
+    # Keep the existing Kiel table in the newsletter regardless of whether the national feed works.
+    try:
+        prices = INFRANODE_FUEL.get_fuel_price_stats(city="kiel")
         city = str(prices["City"].iloc[0]).replace("-", " ").title()
-        source = "InfraNode (Tankerkönig / MTS-K station feed)"
-        location = city
-        fallback_note = [
-            st.note(f"Tankerkönig direct statistics are unavailable ({type(tanker_error).__name__}); showing the open-station aggregate for {city} from InfraNode instead.")
-        ]
-    shown = _fmt_cols(prices, {
+        shown = _fmt_cols(prices, {
         "Mean EUR/l": "{:,.3f}", "Median EUR/l": "{:,.3f}",
         "Min EUR/l": "{:,.3f}", "Max EUR/l": "{:,.3f}", "Stations": "{:,.0f}",
-    }).fillna("—")
-    as_of = pd.Timestamp(prices["Updated"].iloc[0]).strftime("%d %b %Y, %H:%M %Z") if prices["Updated"].notna().any() else "latest reported snapshot"
-    return [
-        st.heading("German Fuel Prices", f"{location} · current pump price snapshot · {as_of}"),
-        *fallback_note,
-        st.build_table(shown[["Fuel", "Mean EUR/l", "Median EUR/l", "Min EUR/l", "Max EUR/l", "Stations"]],
-                       st.table_style_eurex_events, col_widths=_equal_widths(shown[["Fuel", "Mean EUR/l", "Median EUR/l", "Min EUR/l", "Max EUR/l", "Stations"]], 100)),
-        st.note("Prices are EUR per litre. This is a pump-price indicator, separate from crude oil and refined-product futures. The current feeds provide a snapshot rather than a historical daily series; where station-level data is available, Min and Max show the open-station range. Tankerkönig's historical archive requires separate registered archive access."),
-        st.source_note(f"{source}; current E5, E10 and diesel prices from open stations. Attribution: Tankerkönig / MTS-K."),
-    ]
+        }).fillna("—")
+        city_as_of = pd.Timestamp(prices["Updated"].iloc[0]).strftime("%d %b %Y, %H:%M %Z") if prices["Updated"].notna().any() else "latest reported snapshot"
+        city_table = shown[["Fuel", "Mean EUR/l", "Median EUR/l", "Min EUR/l", "Max EUR/l", "Stations"]]
+        blocks.extend([
+            st.note(f"<b>{city} local prices</b> · open-station snapshot · {city_as_of}"),
+            st.build_table(city_table, st.table_style_eurex_events, col_widths=_equal_widths(city_table, 100)),
+        ])
+    except Exception as city_error:  # noqa: BLE001 - show remaining national and historical data
+        blocks.append(st.note(f"Kiel local fuel-price table is unavailable ({type(city_error).__name__})."))
+
+    try:
+        history = EU_FUEL_HISTORY.get_fuel_price_history()
+        chart = go.Figure()
+        for fuel, series in history.groupby("Fuel"):
+            chart.add_trace(go.Scatter(x=series["Date"], y=series["EUR/l"], name=fuel, mode="lines"))
+        chart.update_layout(
+            title="German pump prices · weekly history",
+            yaxis_title="EUR per litre (including taxes)", xaxis_title="",
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, x=0),
+            margin=dict(l=20, r=20, t=55, b=20), hovermode="x unified",
+        )
+        chart.update_yaxes(tickformat=".2f", rangemode="tozero")
+        blocks.extend([
+            st.note("Commission weekly history: Eurosuper 95 (a proxy for German E5) and automotive diesel. The source does not publish a separate E10 series; current E10 remains available in the snapshot tables."),
+            *_chart_or_note(chart, "FuelPriceHistory.png", height=340),
+            st.source_note("European Commission Weekly Oil Bulletin, historical price developments (weekly, including taxes; EUR/l). Updated weekly. European Union, CC BY 4.0."),
+        ])
+    except Exception as history_error:  # noqa: BLE001 - external workbook failures should not hide current tables
+        logger.warning("European Commission weekly fuel-price history unavailable: %s", history_error)
+        blocks.append(st.note("Weekly historical fuel prices are currently unavailable from the European Commission workbook."))
+
+    blocks.append(st.note("Pump prices are EUR per litre and differ from crude-oil or refined-product futures. Current tables show mean, median and open-station Min/Max where available."))
+    blocks.append(st.source_note("Tankerkönig / MTS-K current station prices; InfraNode Kiel snapshot; European Commission Weekly Oil Bulletin history."))
+    return blocks
 
 
 def _fmt_cols(df: pd.DataFrame, spec: Dict[str, str]) -> pd.DataFrame:
