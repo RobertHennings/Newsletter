@@ -13,6 +13,7 @@ All data access lives in classes in `data_loading.py` (plus `NewsFeedClient` in 
 | `EntsoeLoader` (key) | day-ahead prices by zone, load and wind / solar forecasts, forecast error, actual generation, cross-border flows, imbalance prices, outages | ENTSO-E |
 | `EnergyQuantifiedLoader` (key) | forecasts, time series, exchange front-month settlements, curve search | Energy Quantified |
 | `EnergyFundamentalsLoader` | EIA weekly inventories with 5-year bands, CFTC managed-money positioning, ESMA European energy-derivative positions | EIA, CFTC, ESMA |
+| `RamPriceLoader` | Daily computer RAM prices: US retail DDR5 kits and DRAM spot chips (USD) | GeniusTechLab / MemoryIndex (free JSON, CC BY 4.0) |
 | `NewsFeedClient` | RSS / Atom, FinNews, Trading Economics, Eurex events | feeds |
 
 Method reference: [DATA_LOADERS_API.md](DATA_LOADERS_API.md) (generated).

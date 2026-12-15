@@ -12,6 +12,9 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 - `COMMODITY_CURVE_YEARS` (default: `2`)
 - `CORRELATION_DAYS` (default: `90`)
 - `CORRELATION_TICKERS` (default: `{'Brent': 'BZ=F', 'WTI': 'CL=F', 'Heating Oil': 'HO=F', 'RBOB': 'RB=F'`)
+- `ENERGY_BIAS_CURVE_MARKETS` (default: `{'WTI Crude (USD/bbl)': 'Crude Oil (WTI)', 'Henry Hub Gas (US`)
+- `ENERGY_BIAS_POSITIONING_MARKETS` (default: `{'Brent Crude (USD/bbl)': 'Brent (NYMEX)', 'WTI Crude (USD`)
+- `ENERGY_BIAS_STORAGE_SERIES` (default: `{'Brent Crude (USD/bbl)': 'US Crude Stocks ex SPR', 'WTI Crude (`)
 - `ENERGY_REBASE_DAYS` (default: `90`)
 - `FACTOR_HISTORY_DAYS` (default: `1900`)
 - `FACTOR_TICKERS` (default: configured US-listed long-only factor ETF proxies and SPY)
@@ -26,6 +29,7 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 | `get_commodity_futures_curve(root: str, label: str, years: int \| None = None, months: Dict[str, str] \| None = None) -> pandas.DataFrame` | Latest and prior-week closes per futures contract with expiry month. |
 | `get_correlation_matrix(days: int \| None = None) -> pandas.DataFrame` | Correlation of daily returns of the configured energy instruments. |
 | `get_curve_structure(curves: Dict[str, pandas.DataFrame]) -> pandas.DataFrame` | Term-structure summary: front price, spread to M3/M6/M12 and annualised 12M roll, shape label. |
+| `get_energy_bias(performance: pandas.DataFrame, risk: pandas.DataFrame, curves: Optional[pandas.DataFrame] = None, positioning: Optional[pandas.DataFrame] = None, storage: Optional[pandas.DataFrame] = None) -> pandas.DataFrame` | Rule-based directional bias per energy future from trend, curve, storage and positioning. |
 | `get_energy_spreads(days: int \| None = None) -> pandas.DataFrame` | Daily spread series: 3-2-1 crack (USD/bbl), Brent-WTI (USD/bbl), TTF-Henry Hub (USD/MMBtu). |
 | `get_factor_olympics(days: int \| None = None) -> Tuple[pandas.DataFrame, pandas.DataFrame]` | Five-year adjusted-price indices and return/risk summary, ranked by YTD return. |
 | `get_futures_tickers(root: str, years: int, months: Dict[str, str] \| None = None) -> List[str]` | Yahoo tickers (e.g. CLF27.NYM) for all contracts from next month on, for `years` years. |
@@ -299,6 +303,22 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 | `get_eia_series(label: str) -> pandas.Series` | Weekly EIA series (converted to its display unit), indexed by week-ending date. |
 | `get_eia_summary() -> pandas.DataFrame` | Latest weekly level, change vs previous week, and deviation from the 5-year average (same week). |
 | `get_positioning_summary(pos: pandas.DataFrame) -> pandas.DataFrame` | Latest managed-money net position, week-on-week change and 3-year percentile per market. |
+
+## RamPriceLoader
+
+Daily computer RAM prices: US retail DDR5 kits and DRAM spot chips in USD. The data comes from the free GeniusTechLab JSON feed (upstream: MemoryIndex spot prices and US retail listings), published under CC BY 4.0 with an attribution credit and no API key. The spot series mirror the DRAMeXchange board: DDR5/DDR4 chip session averages in USD per chip.
+
+Settings (override with `Loader(NAME=value)` or take from config.py with `Loader.from_config(cfg)`):
+
+- `RAM_PRICE_DAYS` (default: `365`)
+- `RAM_PRICE_HISTORY_URL` (default: `https://geniustechlab.com/data/ram-prices-history.json`)
+- `RAM_PRICE_SERIES` (default: `{'RTL-16G': 'Retail DDR5 16GB module', 'RTL-32G': 'Retail DDR5 32GB k`)
+
+| Method | Returns / description |
+|---|---|
+| `get_ram_price_index(prices: pandas.DataFrame) -> pandas.DataFrame` | Rebase each RAM price series to 100 at its first available observation. |
+| `get_ram_price_summary(prices: pandas.DataFrame) -> pandas.DataFrame` | Latest price per RAM series with 7-day and 30-day percentage changes. |
+| `get_ram_prices(days: int \| None = None) -> pandas.DataFrame` | Download the daily RAM price history as a wide frame indexed by date. |
 
 ## NewsFeedClient
 

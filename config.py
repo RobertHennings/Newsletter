@@ -32,6 +32,7 @@ COVER_KICKER = "DAILY  |  ENERGY & MARKETS"
 # Names must match the keys of SECTION_BUILDERS in Newsletter.py
 ENABLED_SECTIONS = [
     "energy_dashboard",
+    "energy_bias",
     "energy_prices",
     "energy_spreads",
     "energy_risk",
@@ -47,6 +48,7 @@ ENABLED_SECTIONS = [
     "power_generation",
     "power_transition_capture",
     "fuel_prices",
+    "ram_prices",
     "power_outlook",
     "entsoe_zones",
     "entsoe_forecasts",
@@ -483,6 +485,23 @@ KPI_TILES = [
     "TTF Gas (EUR/MWh)",
 ]
 ENERGY_REBASE_DAYS = 90  # window of the rebased price chart
+# Directional bias scorecard: energy future -> curve label / CFTC market / EIA storage series
+ENERGY_BIAS_CURVE_MARKETS = {
+    "WTI Crude (USD/bbl)": "Crude Oil (WTI)",
+    "Henry Hub Gas (USD/MMBtu)": "Nat. Gas (Henry Hub)",
+}
+ENERGY_BIAS_POSITIONING_MARKETS = {
+    "Brent Crude (USD/bbl)": "Brent (NYMEX)",
+    "WTI Crude (USD/bbl)": "WTI (NYMEX)",
+    "Henry Hub Gas (USD/MMBtu)": "Henry Hub (NYMEX)",
+    "Heating Oil (USD/gal)": "NY Harbor ULSD",
+    "RBOB Gasoline (USD/gal)": "RBOB Gasoline",
+}
+ENERGY_BIAS_STORAGE_SERIES = {
+    "Brent Crude (USD/bbl)": "US Crude Stocks ex SPR",
+    "WTI Crude (USD/bbl)": "US Crude Stocks ex SPR",
+    "Henry Hub Gas (USD/MMBtu)": "US Natural Gas Storage (L48)",
+}
 ENERGY_REBASE_NAMES = [
     "Brent Crude (USD/bbl)",
     "TTF Gas (EUR/MWh)",
@@ -580,6 +599,18 @@ WIND_CAPACITY_GW = (
     76.0  # installed German wind capacity used to scale the weather index
 )
 SOLAR_CAPACITY_GW = 115.0
+
+# Computer RAM prices: free GeniusTechLab/MemoryIndex JSON feed (CC BY 4.0, attribution in the section source note)
+RAM_PRICE_HISTORY_URL = "https://geniustechlab.com/data/ram-prices-history.json"
+RAM_PRICE_SERIES = {
+    "RTL-16G": "Retail DDR5 16GB module",
+    "RTL-32G": "Retail DDR5 32GB kit (2x16GB)",
+    "RTL-64G": "Retail DDR5 64GB kit (2x32GB)",
+    "DDR5-16G": "DDR5 16Gb spot chip",
+    "DDR4-16G": "DDR4 16Gb spot chip",
+    "DDR4-8G": "DDR4 8Gb spot chip",
+}
+RAM_PRICE_DAYS = 365
 
 # ----------------------------------------------------------------------------
 # API-KEY SOURCES: put the keys into the environment or a .env file (see .env.example); sections without a key are

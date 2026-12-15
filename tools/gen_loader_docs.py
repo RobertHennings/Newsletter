@@ -23,6 +23,7 @@ CLASSES = [
     dl.EnergyQuantifiedLoader,
     dl.RebaseEnergyLoader,
     dl.EnergyFundamentalsLoader,
+    dl.RamPriceLoader,
     feeds.NewsFeedClient,
 ]
 

@@ -88,6 +88,7 @@ CHECKS: Dict[str, Callable[[], object]] = {
     "Rebase Grid German power (key/open access)": lambda: REBASE.get_german_power(),
     "fuel prices: Tankerkönig national statistics (key)": lambda: dl.TankerkoenigLoader.from_config(cfg).get_fuel_price_stats(),
     "fuel prices: InfraNode Kiel (keyless fallback)": lambda: dl.InfraNodeFuelLoader.from_config(cfg).get_fuel_price_stats(),
+    "ram: prices (GeniusTechLab/MemoryIndex)": lambda: dl.RamPriceLoader.from_config(cfg).get_ram_prices(),
     "news: FinNews library": lambda: NEWS.get_finnews_news(),
 }
 

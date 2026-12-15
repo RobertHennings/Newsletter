@@ -377,6 +377,22 @@ class MarketDataLoader(BaseLoader):
         "EUR/USD": "EURUSD=X",
     }
     ENERGY_REBASE_DAYS = 90
+    ENERGY_BIAS_CURVE_MARKETS = {
+        "WTI Crude (USD/bbl)": "Crude Oil (WTI)",
+        "Henry Hub Gas (USD/MMBtu)": "Nat. Gas (Henry Hub)",
+    }
+    ENERGY_BIAS_POSITIONING_MARKETS = {
+        "Brent Crude (USD/bbl)": "Brent (NYMEX)",
+        "WTI Crude (USD/bbl)": "WTI (NYMEX)",
+        "Henry Hub Gas (USD/MMBtu)": "Henry Hub (NYMEX)",
+        "Heating Oil (USD/gal)": "NY Harbor ULSD",
+        "RBOB Gasoline (USD/gal)": "RBOB Gasoline",
+    }
+    ENERGY_BIAS_STORAGE_SERIES = {
+        "Brent Crude (USD/bbl)": "US Crude Stocks ex SPR",
+        "WTI Crude (USD/bbl)": "US Crude Stocks ex SPR",
+        "Henry Hub Gas (USD/MMBtu)": "US Natural Gas Storage (L48)",
+    }
     FACTOR_HISTORY_DAYS = 1900
     FACTOR_TICKERS = {
         "Small cap": "IWM", "Large cap": "IVV", "Momentum": "MTUM", "Value": "VLUE",
@@ -723,6 +739,114 @@ class MarketDataLoader(BaseLoader):
                 prev_spread = pct_change(prev_deferred, prev_front)
                 row["M6 spread 1W change (pp)"] = row["M6 vs front %"] - prev_spread
             rows.append(row)
+        return pd.DataFrame(rows)
+
+    def get_energy_bias(
+        self,
+        performance: pd.DataFrame,
+        risk: pd.DataFrame,
+        curves: Optional[pd.DataFrame] = None,
+        positioning: Optional[pd.DataFrame] = None,
+        storage: Optional[pd.DataFrame] = None,
+    ) -> pd.DataFrame:
+        """Rule-based directional bias per energy future from trend, curve, storage and positioning.
+
+        Sub-scores are +1 (long), 0 (neutral / mixed) or -1 (short), or NaN when an input is
+        unavailable for an instrument: trend needs the 50-day MA gap and 30-day momentum to
+        agree; the curve counts backwardation as long and contango as short; low storage
+        versus its 5-year average counts as long; crowded managed-money positioning
+        (3-year percentile at or above 90 / at or below 10) counts against the crowd.
+        Score = 2*trend + curve + fundamental + positioning; score >= 2 is Long,
+        <= -2 is Short, otherwise Neutral. Conviction counts aligned sub-scores.
+
+            Args:
+                performance (pd.DataFrame): Output of get_performance_table, indexed by instrument.
+                risk (pd.DataFrame): Output of get_market_risk_table, with an Instrument column.
+                curves (Optional[pd.DataFrame], optional): Output of get_curve_structure, or None.
+                positioning (Optional[pd.DataFrame], optional): CFTC positioning summary, or None.
+                storage (Optional[pd.DataFrame], optional): EIA summary indexed by series, or None.
+
+            Returns:
+                pd.DataFrame: Instrument, price, bias, conviction, score and the four sub-scores.
+        """
+        risk_by = risk.set_index("Instrument") if risk is not None and not risk.empty else pd.DataFrame()
+        curves_by = curves.set_index("Market") if curves is not None and not curves.empty else pd.DataFrame()
+        positioning_by = (
+            positioning.set_index("Market") if positioning is not None and not positioning.empty else pd.DataFrame()
+        )
+
+        def subscore_trend(name: str) -> float:
+            """Trend sub-score from the 50-day MA gap and 30-day momentum.
+
+            Args:
+                name (str): Instrument display name.
+
+            Returns:
+                float: +1, 0, -1, or NaN when neither input is available.
+            """
+            vs_ma = np.nan
+            momentum = np.nan
+            if name in risk_by.index and "vs 50d MA %" in risk_by.columns:
+                vs_ma = float(risk_by.loc[name, "vs 50d MA %"])
+            if name in performance.index and "30-Day %" in performance.columns:
+                momentum = float(performance.loc[name, "30-Day %"])
+            if pd.notna(vs_ma) and pd.notna(momentum):
+                if vs_ma > 0 and momentum > 0:
+                    return 1.0
+                if vs_ma < 0 and momentum < 0:
+                    return -1.0
+                return 0.0
+            if pd.notna(vs_ma):
+                return float(np.sign(vs_ma))
+            if pd.notna(momentum):
+                return float(np.sign(momentum))
+            return np.nan
+
+        rows: List[Dict[str, Any]] = []
+        for name in performance.index:
+            curve_score = np.nan
+            curve_label = self.ENERGY_BIAS_CURVE_MARKETS.get(str(name))
+            if curve_label and curve_label in curves_by.index and "Shape (M12)" in curves_by.columns:
+                shape = str(curves_by.loc[curve_label, "Shape (M12)"])
+                curve_score = 1.0 if shape == "Backwardation" else -1.0 if shape == "Contango" else 0.0
+            fundamental_score = np.nan
+            storage_label = self.ENERGY_BIAS_STORAGE_SERIES.get(str(name))
+            if storage is not None and storage_label and storage_label in storage.index and "vs 5y avg %" in storage.columns:
+                deviation = float(storage.loc[storage_label, "vs 5y avg %"])
+                if pd.notna(deviation):
+                    fundamental_score = 1.0 if deviation < -2 else -1.0 if deviation > 2 else 0.0
+            positioning_score = np.nan
+            positioning_label = self.ENERGY_BIAS_POSITIONING_MARKETS.get(str(name))
+            if positioning_label and positioning_label in positioning_by.index and "3y percentile" in positioning_by.columns:
+                percentile = float(positioning_by.loc[positioning_label, "3y percentile"])
+                if pd.notna(percentile):
+                    positioning_score = -1.0 if percentile >= 90 else 1.0 if percentile <= 10 else 0.0
+            subscores = {
+                "Trend": subscore_trend(str(name)),
+                "Curve": curve_score,
+                "Fundamental": fundamental_score,
+                "Positioning": positioning_score,
+            }
+            score = int(
+                sum(weight * (0.0 if pd.isna(value) else float(value)) for value, weight in zip(subscores.values(), (2, 1, 1, 1)))
+            )
+            bias = "Long" if score >= 2 else "Short" if score <= -2 else "Neutral"
+            aligned = 0
+            if bias != "Neutral":
+                direction = 1.0 if bias == "Long" else -1.0
+                aligned = sum(1 for value in subscores.values() if pd.notna(value) and float(np.sign(value)) == direction)
+            conviction = "—" if bias == "Neutral" else "High" if aligned >= 3 else "Medium" if aligned == 2 else "Low"
+            price = float(performance.loc[name, "Price"]) if "Price" in performance.columns and pd.notna(performance.loc[name, "Price"]) else np.nan
+            rows.append(
+                {
+                    "Instrument": str(name),
+                    "Price": price,
+                    "Bias": bias,
+                    "Conviction": conviction,
+                    "Score": score,
+                    **subscores,
+                }
+            )
         return pd.DataFrame(rows)
 
 
@@ -3577,3 +3701,121 @@ class RebaseEnergyLoader(BaseLoader):
         for frame in frames[1:]:
             merged = merged.merge(frame, on="Time", how="outer")
         return merged.sort_values("Time").reset_index(drop=True)
+
+
+class RamPriceLoader(BaseLoader):
+    """Daily computer RAM prices: US retail DDR5 kits and DRAM spot chips in USD.
+
+    The data comes from the free GeniusTechLab JSON feed (upstream: MemoryIndex
+    spot prices and US retail listings), published under CC BY 4.0 with an
+    attribution credit and no API key. The spot series mirror the DRAMeXchange
+    board: DDR5/DDR4 chip session averages in USD per chip.
+    """
+
+    RAM_PRICE_HISTORY_URL = "https://geniustechlab.com/data/ram-prices-history.json"
+    RAM_PRICE_DAYS = 365
+    RAM_PRICE_SERIES: Dict[str, str] = {
+        "RTL-16G": "Retail DDR5 16GB module",
+        "RTL-32G": "Retail DDR5 32GB kit (2x16GB)",
+        "RTL-64G": "Retail DDR5 64GB kit (2x32GB)",
+        "DDR5-16G": "DDR5 16Gb spot chip",
+        "DDR4-16G": "DDR4 16Gb spot chip",
+        "DDR4-8G": "DDR4 8Gb spot chip",
+    }
+    @cached
+    def get_ram_prices(self, days: Optional[int] = None) -> pd.DataFrame:
+        """Download the daily RAM price history as a wide frame indexed by date.
+
+            Args:
+                days (Optional[int], optional): Trailing calendar days to keep. Defaults to RAM_PRICE_DAYS.
+
+            Returns:
+                pd.DataFrame: Observation-date index and one USD price column per configured series.
+        """
+        records = self.http_get(self.RAM_PRICE_HISTORY_URL).json()
+        if not isinstance(records, list) or not records:
+            raise RuntimeError("RAM price feed returned no history records")
+        rows: List[Dict[str, Any]] = []
+        for record in records:
+            if not isinstance(record, dict):
+                continue
+            stamp = record.get("page_date") or record.get("fetched")
+            series = record.get("series")
+            if not stamp or not isinstance(series, dict):
+                continue
+            date = pd.to_datetime(stamp, errors="coerce")
+            if pd.isna(date):
+                continue
+            row: Dict[str, Any] = {"Date": date}
+            for key, label in self.RAM_PRICE_SERIES.items():
+                item = series.get(key)
+                price = item.get("price") if isinstance(item, dict) else item
+                row[label] = pd.to_numeric(price, errors="coerce") if price is not None else np.nan
+            rows.append(row)
+        if not rows:
+            raise RuntimeError("RAM price feed contains no parseable observations")
+        prices = (
+            pd.DataFrame(rows)
+            .drop_duplicates("Date", keep="last")
+            .sort_values("Date")
+            .set_index("Date")
+        )
+        prices = prices[[col for col in prices.columns if prices[col].notna().any()]]
+        if prices.empty:
+            raise RuntimeError("RAM price feed contains no configured series")
+        keep = int(days or self.RAM_PRICE_DAYS)
+        if keep > 0:
+            prices = prices.loc[prices.index >= prices.index.max() - pd.Timedelta(days=keep - 1)]
+        return prices
+
+    def get_ram_price_summary(self, prices: pd.DataFrame) -> pd.DataFrame:
+        """Latest price per RAM series with 7-day and 30-day percentage changes.
+
+            Args:
+                prices (pd.DataFrame): Wide daily price frame from get_ram_prices.
+
+            Returns:
+                pd.DataFrame: Series, latest USD price, as-of date, and 7-day / 30-day changes in percent.
+        """
+        rows: List[Dict[str, Any]] = []
+        for label in prices.columns:
+            series = prices[label].dropna().sort_index()
+            if series.empty:
+                continue
+            latest_date = series.index[-1]
+            latest = float(series.iloc[-1])
+            changes: Dict[int, float] = {}
+            for horizon in (7, 30):
+                reference = series.loc[: latest_date - pd.Timedelta(days=horizon)]
+                changes[horizon] = pct_change(latest, float(reference.iloc[-1])) if not reference.empty else np.nan
+            rows.append(
+                {
+                    "Series": label,
+                    "Latest (USD)": latest,
+                    "As of": latest_date,
+                    "7-day %": changes[7],
+                    "30-day %": changes[30],
+                }
+            )
+        if not rows:
+            raise RuntimeError("RAM price summary needs at least one series with data")
+        return pd.DataFrame(rows)
+
+    def get_ram_price_index(self, prices: pd.DataFrame) -> pd.DataFrame:
+        """Rebase each RAM price series to 100 at its first available observation.
+
+            Args:
+                prices (pd.DataFrame): Wide daily price frame from get_ram_prices.
+
+            Returns:
+                pd.DataFrame: Long frame with Date, Series and Index (start = 100) columns.
+        """
+        indexed = prices.copy()
+        for label in prices.columns:
+            series = prices[label].dropna()
+            if not series.empty and float(series.iloc[0]) != 0.0:
+                indexed[label] = prices[label] / float(series.iloc[0]) * 100
+        long = indexed.reset_index(names="Date").melt("Date", var_name="Series", value_name="Index").dropna()
+        if long.empty:
+            raise RuntimeError("RAM price index needs at least one series with data")
+        return long

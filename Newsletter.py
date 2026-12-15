@@ -58,6 +58,7 @@ REBASE = dl.RebaseEnergyLoader.from_config(cfg)
 TANKERKOENIG = dl.TankerkoenigLoader.from_config(cfg)
 INFRANODE_FUEL = dl.InfraNodeFuelLoader.from_config(cfg)
 EU_FUEL_HISTORY = dl.EuropeanCommissionFuelHistoryLoader.from_config(cfg)
+RAM = dl.RamPriceLoader.from_config(cfg)
 
 Window = Dict[str, Any]  # output of util.get_report_window
 
@@ -126,7 +127,27 @@ def _trading_takeaways() -> List[str]:
             for k in cfg.EIA_BAND_SERIES
             if k in eia.index
         ]
-        return "<b>US stocks vs 5y average:</b> " + ", ".join(parts) + "."
+        reads = []
+        crude_dev = eia.loc["US Crude Stocks ex SPR", "vs 5y avg %"] if "US Crude Stocks ex SPR" in eia.index else np.nan
+        gas_dev = eia.loc["US Natural Gas Storage (L48)", "vs 5y avg %"] if "US Natural Gas Storage (L48)" in eia.index else np.nan
+        if pd.notna(crude_dev):
+            reads.append(
+                "tight US crude stocks support crude longs"
+                if crude_dev < -2
+                else "ample US crude stocks weigh on crude"
+                if crude_dev > 2
+                else "US crude stocks near their 5-year norm, no storage edge in oil"
+            )
+        if pd.notna(gas_dev):
+            reads.append(
+                "low US gas stocks support Henry Hub longs"
+                if gas_dev < -2
+                else "ample US gas stocks weigh on Henry Hub"
+                if gas_dev > 2
+                else "US gas stocks near their 5-year norm, no storage edge in gas"
+            )
+        takeaway = "<b>US stocks vs 5y average:</b> " + ", ".join(parts) + "."
+        return takeaway + (" <b>Read:</b> " + "; ".join(reads) + "." if reads else "")
 
     def curves() -> str:
         """Curve shape of WTI and Henry Hub.
@@ -142,10 +163,11 @@ def _trading_takeaways() -> List[str]:
             for l, r in cfg.COMMODITY_FUTURES.items()
         }
         t = MARKET.get_curve_structure(cs)
+        reads = {"Backwardation": "long bias", "Contango": "short bias", "Flat": "no curve edge"}
         return (
             "<b>Curve shape (M12 vs front):</b> "
             + ", ".join(
-                f"{r['Market'].split(' (')[0]} {r['Shape (M12)'].lower()} ({r['M12 vs front %']:+.1f}%)"
+                f"{r['Market'].split(' (')[0]} {r['Shape (M12)'].lower()} ({r['M12 vs front %']:+.1f}%, {reads.get(r['Shape (M12)'], 'no curve edge')})"
                 for _, r in t.iterrows()
             )
             + "."
@@ -161,13 +183,24 @@ def _trading_takeaways() -> List[str]:
             str: Text result described above.
         """
         p = FUNDAMENTALS.get_positioning_summary(FUNDAMENTALS.get_cftc_positioning())
-        return (
-            "<b>Managed money (3y percentile of net position):</b> "
-            + ", ".join(
-                f"{r['Market']} {r['3y percentile']:.0f}" for _, r in p.iterrows()
+        crowded_long = p[p["3y percentile"] >= 90]
+        crowded_short = p[p["3y percentile"] <= 10]
+        parts = []
+        if not crowded_long.empty:
+            parts.append(
+                "crowded long: "
+                + ", ".join(f"{r['Market']} ({r['3y percentile']:.0f}th pct)" for _, r in crowded_long.iterrows())
+                + " — squeeze risk caps long conviction"
             )
-            + "."
-        )
+        if not crowded_short.empty:
+            parts.append(
+                "crowded short: "
+                + ", ".join(f"{r['Market']} ({r['3y percentile']:.0f}th pct)" for _, r in crowded_short.iterrows())
+                + " — squeeze risk supports bounces against shorts"
+            )
+        if not parts:
+            return "<b>Positioning:</b> no CFTC extremes (no market beyond the 10th/90th 3-year percentile) — no positioning edge."
+        return "<b>Positioning:</b> " + "; ".join(parts) + "."
 
     def spark() -> str:
         """Clean spark spread 7d vs 30d.
@@ -179,7 +212,13 @@ def _trading_takeaways() -> List[str]:
             str: Text result described above.
         """
         c = POWER.get_clean_spark_spread()["Clean spark spread"].dropna()
-        return f"<b>Clean spark spread:</b> 7-day average {c.tail(7).mean():,.0f} vs 30-day {c.tail(30).mean():,.0f} EUR/MWh."
+        week, month = c.tail(7).mean(), c.tail(30).mean()
+        read = (
+            "widening versus the 30-day average supports German power margins"
+            if week > month
+            else "compressing versus the 30-day average pressures gas-fired margins"
+        )
+        return f"<b>Clean spark spread:</b> 7-day average {week:,.0f} vs 30-day {month:,.0f} EUR/MWh — {read}."
 
     def negatives() -> str:
         """Negative-price hours in the last 30 days.
@@ -192,7 +231,15 @@ def _trading_takeaways() -> List[str]:
         """
         pf = POWER.get_power_fundamentals()
         w = pf[pf["Time"] > pf["Time"].max() - pd.Timedelta(days=30)]
-        return f"<b>German day-ahead:</b> {int((w['Price'] < 0).sum())} negative-price hours in the last 30 days."
+        negative_hours = int((w["Price"] < 0).sum())
+        read = (
+            "frequent negative prices signal solar oversupply — midday power bias bearish"
+            if negative_hours > 20
+            else "occasional negative prices signal midday oversupply"
+            if negative_hours > 0
+            else "no oversupply signal"
+        )
+        return f"<b>German day-ahead:</b> {negative_hours} negative-price hours in the last 30 days — {read}."
 
     def vol() -> str:
         """Instrument with the highest volatility percentile.
@@ -208,7 +255,14 @@ def _trading_takeaways() -> List[str]:
             .sort_values("Vol pctl")
             .iloc[-1]
         )
-        return f"<b>Volatility:</b> {r['Instrument']} is at the {r['Vol pctl']:.0f}th percentile of its 2-year realised-vol range ({r[f'{cfg.VOL_WINDOW}d Vol %']:.0f}%)."
+        read = (
+            "elevated volatility argues for smaller energy position sizes"
+            if r["Vol pctl"] >= 80
+            else "compressed volatility leaves room for size, but breakout risk rises"
+            if r["Vol pctl"] <= 20
+            else "volatility is mid-range, no sizing signal"
+        )
+        return f"<b>Volatility:</b> {r['Instrument']} is at the {r['Vol pctl']:.0f}th percentile of its 2-year realised-vol range ({r[f'{cfg.VOL_WINDOW}d Vol %']:.0f}%) — {read}."
 
     def rates_credit() -> str:
         """Summarise the current US curve and weekly high-yield credit move.
@@ -236,6 +290,12 @@ def _trading_takeaways() -> List[str]:
             parts.append(
                 f"{row['Index']} OAS {row['OAS (bp)']:.0f} bp, 1W {row['1W (bp)']:+.0f} bp"
             )
+        if not high_yield.empty:
+            weekly = float(high_yield.iloc[0]["1W (bp)"])
+            if weekly > 10:
+                parts.append("credit widening is a risk-off headwind for energy longs")
+            elif weekly < -10:
+                parts.append("credit tightening supports risk appetite")
         if not parts:
             raise ValueError("No rates or credit indicators available")
         return "<b>Rates & credit:</b> " + "; ".join(parts) + "."
@@ -344,6 +404,101 @@ def section_energy_dashboard(win: Window) -> List:
         st.source_note(
             "Yahoo Finance (futures, 1-day change), Energy-Charts / Fraunhofer ISE (power day-ahead)."
         ),
+    ]
+
+
+def section_energy_bias(win: Window) -> List:
+    """Rule-based directional bias scorecard for the energy futures complex.
+
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+
+    Returns:
+        List: List of output flowables or records described above.
+    """
+    performance = MARKET.get_performance_table(cfg.ENERGY_FUTURES)
+    risk = MARKET.get_market_risk_table(cfg.ENERGY_FUTURES)
+    try:
+        curve_structure = MARKET.get_curve_structure(
+            {label: MARKET.get_commodity_futures_curve(root, label) for label, root in cfg.COMMODITY_FUTURES.items()}
+        )
+    except Exception as exc:  # noqa: BLE001 - curve sub-score is optional, the scorecard keeps the other signals
+        logger.warning("Bias scorecard: future curves unavailable: %s", exc)
+        curve_structure = None
+    try:
+        positioning = FUNDAMENTALS.get_positioning_summary(FUNDAMENTALS.get_cftc_positioning())
+    except Exception as exc:  # noqa: BLE001 - positioning sub-score is optional
+        logger.warning("Bias scorecard: CFTC positioning unavailable: %s", exc)
+        positioning = None
+    try:
+        storage = FUNDAMENTALS.get_eia_summary().set_index("Series")
+    except Exception as exc:  # noqa: BLE001 - storage sub-score is optional
+        logger.warning("Bias scorecard: EIA storage unavailable: %s", exc)
+        storage = None
+    bias = MARKET.get_energy_bias(performance, risk, curve_structure, positioning, storage)
+    bias = bias.sort_values(["Score", "Instrument"], ascending=[False, True]).reset_index(drop=True)
+    shown = (
+        bias[["Instrument", "Bias", "Conviction", "Score", "Trend", "Curve", "Fundamental", "Positioning"]]
+        .rename(columns={"Fundamental": "Storage", "Positioning": "CFTC pos."})
+        .copy()
+    )
+    shown = _fmt_cols(
+        shown,
+        {
+            "Score": "{:+.0f}",
+            "Trend": "{:+.0f}",
+            "Curve": "{:+.0f}",
+            "Storage": "{:+.0f}",
+            "CFTC pos.": "{:+.0f}",
+        },
+    )
+    bullets = []
+    longs = bias[bias["Bias"] == "Long"]
+    shorts = bias[bias["Bias"] == "Short"]
+    if not longs.empty:
+        top_score = longs["Score"].max()
+        top_rows = longs[longs["Score"] == top_score]
+        names = ", ".join(str(name) for name in top_rows["Instrument"])
+        conviction = f", {top_rows.iloc[0]['Conviction'].lower()} conviction" if len(top_rows) == 1 else ""
+        bullets.append(f"<b>Strongest long bias:</b> {names} (bias score {top_score:+.0f}{conviction}).")
+    if not shorts.empty:
+        top_score = shorts["Score"].min()
+        top_rows = shorts[shorts["Score"] == top_score]
+        names = ", ".join(str(name) for name in top_rows["Instrument"])
+        conviction = f", {top_rows.iloc[0]['Conviction'].lower()} conviction" if len(top_rows) == 1 else ""
+        bullets.append(f"<b>Strongest short bias:</b> {names} (bias score {top_score:+.0f}{conviction}).")
+    crowded = bias[bias["Positioning"] == -1.0]
+    if not crowded.empty:
+        bullets.append(
+            "<b>Crowded positioning:</b> "
+            + ", ".join(str(name) for name in crowded["Instrument"])
+            + " — longs are vulnerable to a squeeze-driven pullback; treat long bias there with reduced size."
+        )
+    neutral = bias[bias["Bias"] == "Neutral"]
+    if not neutral.empty:
+        bullets.append(
+            "<b>No directional edge:</b> " + ", ".join(str(name) for name in neutral["Instrument"]) + "."
+        )
+    return [
+        st.heading(
+            "Directional Bias: Energy Futures",
+            "Rule-based long / short / neutral scorecard from trend, curve, storage and positioning",
+        ),
+        st.build_table(
+            shown,
+            st.table_style_eurex_events,
+            col_widths=[145, 56, 64, 36, 42, 42, 48, 54],
+        ),
+        *st.bullets(bullets),
+        st.note(
+            "Score = 2x trend (price vs 50-day MA and 30-day momentum must agree) + curve "
+            "(backwardation long / contango short; only WTI and Henry Hub have curves here) "
+            "+ storage (US stocks vs 5-year average, applied to Brent as a proxy) "
+            "+ positioning (CFTC 3-year percentile extremes >=90 / <=10 count against the crowd). "
+            "Blank sub-scores mean that input is unavailable for the instrument. "
+            "Educational signal summary, not financial advice or a trading recommendation."
+        ),
+        st.source_note("Yahoo Finance (prices and curves), EIA (stocks), CFTC (positioning)."),
     ]
 
 
@@ -1352,13 +1507,37 @@ def section_positioning(win: Window) -> List:
                     fig.update_yaxes(
                         title_text="% OI", row=row_no, col=1, zeroline=True
                     )
-                chart_height = 150 + 145 * len(chunk)
+                # Reserve room above the first panel for the figure title, the
+                # two-row legend and the first subplot title, stacked with
+                # clear spacing instead of overlapping. The extra top margin
+                # is added to the height so the panels keep their size.
+                top_margin = 150
+                bottom_margin = 35
+                chart_height = 225 + 145 * len(chunk)
+                plot_height = chart_height - top_margin - bottom_margin
+                # Legend y is a fraction of the plot area; convert a 48px
+                # offset above the top panel (leaving room for its subplot
+                # title) so the gap stays constant for shorter final chunks.
+                legend_y = 1 + 48 / plot_height
                 fig.update_layout(
                     height=chart_height,
                     template="plotly_white",
-                    margin={"t": 75, "b": 35, "l": 65, "r": 20},
-                    title=f"EEX positioning history · contracts {chunk_no}/{len(market_chunks)} · 20th / 80th percentiles",
-                    legend={"orientation": "h", "y": 1.06, "x": 0},
+                    margin={"t": top_margin, "b": bottom_margin, "l": 65, "r": 20},
+                    # Pin the title to the top of the figure; by default
+                    # Plotly places it just above the plot area, between
+                    # the legend rows.
+                    title=dict(
+                        text=f"EEX positioning history · contracts {chunk_no}/{len(market_chunks)} · 20th / 80th percentiles",
+                        y=0.99,
+                        yanchor="top",
+                    ),
+                    legend={
+                        "orientation": "h",
+                        "yanchor": "bottom",
+                        "y": legend_y,
+                        "x": 0,
+                        "xanchor": "left",
+                    },
                 )
                 chart_flowables += _chart_or_note(
                     fig, f"ESMAEnergyCOT_{chunk_no:02d}.png", height=chart_height
@@ -3408,9 +3587,83 @@ def section_euribor(win: Window) -> List:
     ]
 
 
+def section_ram_prices(win: Window) -> List:
+    """US retail DDR5 kit prices and DRAM spot chip prices in USD.
+
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+
+    Returns:
+        List: List of output flowables or records described above.
+    """
+    prices = RAM.get_ram_prices()
+    summary = RAM.get_ram_price_summary(prices)
+    shown = summary.copy()
+    shown["As of"] = pd.to_datetime(shown["As of"]).dt.strftime("%d %b %Y")
+    shown = _fmt_cols(
+        shown,
+        {
+            "Latest (USD)": "{:,.2f}",
+            "7-day %": "{:+.1f}%",
+            "30-day %": "{:+.1f}%",
+        },
+    )
+    by_series = summary.set_index("Series")
+    bullets = []
+    kit_label = cfg.RAM_PRICE_SERIES.get("RTL-32G")
+    if kit_label in by_series.index and pd.notna(by_series.loc[kit_label, "30-day %"]):
+        kit = by_series.loc[kit_label]
+        bullets.append(
+            f"A retail 32GB DDR5 kit (2x16GB) costs USD {kit['Latest (USD)']:,.0f} "
+            f"({kit['30-day %']:+.1f}% in 30 days)."
+        )
+    spot_label = cfg.RAM_PRICE_SERIES.get("DDR5-16G")
+    if spot_label in by_series.index and pd.notna(by_series.loc[spot_label, "30-day %"]):
+        spot = by_series.loc[spot_label]
+        bullets.append(
+            f"DDR5 16Gb spot chips trade at USD {spot['Latest (USD)']:,.2f} per chip "
+            f"({spot['30-day %']:+.1f}% in 30 days)."
+        )
+    out: List = [
+        st.heading(
+            "Computer RAM Prices",
+            f"US retail DDR5 kits and DRAM spot chips · USD · daily since {prices.index.min():%d %b %Y}",
+        ),
+        st.build_table(
+            shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 190)
+        ),
+        *_chart_or_note(
+            st.line_chart(
+                RAM.get_ram_price_index(prices),
+                "Date",
+                "Index",
+                "Series",
+                title_y="Index (start = 100)",
+            ),
+            "RamPrices.png",
+        ),
+    ]
+    if bullets:
+        out += st.bullets(bullets)
+    out += [
+        st.note(
+            "Retail series are US DDR5 kit prices (cheapest qualified listings); "
+            "spot series are DRAM chip session-average prices, USD per chip. "
+            "The free feed's daily history currently starts in September 2026, "
+            "so changes are index-style indications, not transaction prices."
+        ),
+        st.source_note(
+            "Data via GeniusTechLab RAM Price Tracker (https://geniustechlab.com/tools/ram-price-tracker), "
+            "upstream MemoryIndex; licensed CC BY 4.0."
+        ),
+    ]
+    return out
+
+
 # name -> (title shown in contents, builder)
 SECTION_BUILDERS: Dict[str, Tuple[str, Callable[[Window], List]]] = {
     "energy_dashboard": ("Energy Dashboard", section_energy_dashboard),
+    "energy_bias": ("Directional Bias (Energy)", section_energy_bias),
     "energy_prices": ("Energy Prices & Performance", section_energy_prices),
     "energy_spreads": ("Energy Spreads", section_energy_spreads),
     "power_dayahead": ("Power: German Day-Ahead", section_power_dayahead),
@@ -3420,6 +3673,7 @@ SECTION_BUILDERS: Dict[str, Tuple[str, Callable[[Window], List]]] = {
         section_power_transition_capture,
     ),
     "fuel_prices": ("German Fuel Prices", section_fuel_prices),
+    "ram_prices": ("Computer RAM Prices", section_ram_prices),
     "energy_risk": ("Risk Monitor & Correlations", section_energy_risk),
     "ecb_stress": ("ECB Systemic Stress (CISS)", section_ecb_stress),
     "curve_structure": ("Forward Curves & Term Structure", section_curve_structure),
