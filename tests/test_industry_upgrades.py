@@ -6,6 +6,7 @@ Run: python -m pytest tests/test_industry_upgrades.py -q   (or: python tests/tes
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest import mock
 import numpy as np
 import pandas as pd
@@ -91,8 +92,6 @@ def test_forecast_revisions() -> None:
 
     def fake_resolve(name: Any, curve_type: Any = None) -> str:
         return name
-
-    from typing import Any
 
     series_data = {
         "DE wind power": ([1000.0] * 48, [2000.0] * 48),

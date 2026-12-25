@@ -1,6 +1,7 @@
-# Pinned 2026-12-24 from the working venv (pip freeze). Bump deliberately and re-run
-# the full build + tools/check_sources.py after any change; pandas/yfinance/plotly/kaleido
-# are the usual breakers (see docs/MAINTENANCE.md).
+# Pinned 2026-12-24 from the working venv (pip freeze). Requires Python >=3.12
+# (numpy 2.5.5); GitHub Actions runs 3.13, local venv is 3.14. Bump deliberately and
+# re-run the full build + tools/check_sources.py after any change; pandas/yfinance/
+# plotly/kaleido are the usual breakers (see docs/MAINTENANCE.md).
 pandas==3.1.1
 numpy==2.5.5
 requests==2.34.2
