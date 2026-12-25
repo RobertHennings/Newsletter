@@ -71,6 +71,9 @@ STYLES = {
         "bullet", parent=_base["BodyText"], fontSize=9, leading=12.5, leftIndent=10, bulletIndent=0, spaceAfter=2
     ),
     "cell": ParagraphStyle("cell", parent=_base["BodyText"], fontName="Helvetica", fontSize=7.5, leading=9),
+    "cell_header": ParagraphStyle(
+        "cell_header", parent=_base["BodyText"], fontName="Helvetica-Bold", fontSize=8, leading=10, textColor=HEADER_TEXT
+    ),
     "note": ParagraphStyle(
         "note",
         parent=_base["BodyText"],
@@ -416,7 +419,19 @@ def build_table(
         Returns:
             Table: Table: Result described above.
     """
-    rows: List[List[Any]] = [[str(c) for c in df.columns]]
+    numeric_idx = set(_numeric_columns(df, list(wrap_cols) + list(html_cols)))
+    header_cells = [
+        Paragraph(
+            _escape(str(col)),
+            ParagraphStyle(
+                f"cell_header_{i}",
+                parent=STYLES["cell_header"],
+                alignment=2 if i in numeric_idx else 0,
+            ),
+        )
+        for i, col in enumerate(df.columns)
+    ]
+    rows: List[List[Any]] = [header_cells]
     for _, row in df.iterrows():
         rows.append(
             [
@@ -980,6 +995,75 @@ def multi_panel_chart(panels: Sequence[Dict[str, Any]], fmt: str = "{:,.1f}") ->
         ann.update(x=0, xref="paper", xanchor="left", font=dict(size=12, color=cfg.NAVY))
     style_figure(fig, legend_top=False)
     fig.update_layout(margin=dict(l=10, r=20, t=40, b=10))
+    return fig
+
+
+def session_strip_chart(
+    df: pd.DataFrame, now: Optional[pd.Timestamp] = None, origin: Optional[pd.Timestamp] = None
+) -> go.Figure:
+    """One row per market with horizontal bars for each trading session.
+
+        Args:
+            df (pd.DataFrame): Columns Market, Start, End (timestamps), Label (optional session name).
+            now (Optional[pd.Timestamp], optional): Reference time; draws a vertical marker when inside the window.
+            origin (Optional[pd.Timestamp], optional): Axis origin (defaults to the earliest session day).
+
+        Returns:
+            go.Figure: Broken-bar (Gantt-style) session strip in the house style.
+    """
+    work = df.copy()
+    work["Start"] = pd.to_datetime(work["Start"])
+    work["End"] = pd.to_datetime(work["End"])
+    work = work[work["End"] > work["Start"]].sort_values(["Market", "Start"])
+    if work.empty:
+        return go.Figure()
+    origin = pd.Timestamp(origin).normalize() if origin is not None else work["Start"].min().normalize()
+    work["StartH"] = (work["Start"] - origin).dt.total_seconds() / 3600.0
+    work["EndH"] = (work["End"] - origin).dt.total_seconds() / 3600.0
+    work["Hours"] = work["EndH"] - work["StartH"]
+    markets = list(work["Market"].drop_duplicates())
+    palette = list(cfg.DEFAULT_COLOR_SEQUENCE)
+    fig = go.Figure()
+    for market in markets:
+        rows = work[work["Market"] == market]
+        color = palette[markets.index(market) % len(palette)]
+        for _, row in rows.iterrows():
+            label = str(row["Label"]) if "Label" in work.columns and pd.notna(row["Label"]) else ""
+            fig.add_trace(
+                go.Bar(
+                    x=[float(row["Hours"])],
+                    y=[market],
+                    base=[float(row["StartH"])],
+                    orientation="h",
+                    width=0.55,
+                    marker=dict(color=color, line=dict(color=color, width=0)),
+                    hovertemplate=f"{label}<extra></extra>",
+                    showlegend=False,
+                )
+            )
+    if now is not None:
+        moment = pd.Timestamp(now)
+        moment_h = (moment - origin).total_seconds() / 3600.0
+        if 0 <= moment_h <= float(work["EndH"].max()):
+            fig.add_vline(
+                x=moment_h,
+                line=dict(color=cfg.BRAND_COLOR, width=1.5, dash="dash"),
+                annotation_text=f"Now {moment:%H:%M}",
+                annotation_position="top",
+                annotation_font=dict(size=11, color=cfg.BRAND_COLOR),
+            )
+    style_figure(fig, legend_top=False)
+    fig.update_layout(
+        barmode="overlay",
+        margin=dict(l=10, r=20, t=40, b=10),
+        yaxis=dict(categoryorder="array", categoryarray=markets[::-1], showgrid=False, zeroline=False),
+        xaxis=dict(
+            title_text=None,
+            range=[0, float(work["EndH"].max())],
+            tickvals=[h for h in range(0, 25, 3)],
+            ticktext=[f"{h:02d}:00" for h in range(0, 25, 3)],
+        ),
+    )
     return fig
 
 

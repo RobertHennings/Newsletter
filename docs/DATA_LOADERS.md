@@ -4,15 +4,18 @@ All data access lives in classes in `data_loading.py` (plus `NewsFeedClient` in 
 
 | Class | Domain | Main sources |
 |---|---|---|
-| `MarketDataLoader` | prices, performance, spreads, futures curves, volatility, correlation | Yahoo Finance |
-| `MacroDataLoader` | economic calendar, ECB curve, central bank rates, ratings, curve formations, credit spreads, Euribor, bond auctions, Eurex | TradingView, ECB, BIS, FRED, Wikipedia, Eurex |
+| `MarketDataLoader` | prices, performance, spreads, futures curves, contract liquidity, bias backtest, options vol, volatility, correlation | Yahoo Finance, CondorEdge (delayed options) |
+| `MacroDataLoader` | economic calendar + event risk, ECB curve, central bank rates (BIS→FRED fallback), ratings, curve formations, credit spreads, Euribor, bond auctions, Eurex | TradingView, ECB, BIS, FRED, Wikipedia, Eurex |
 | `PowerDataLoader` | German day-ahead, generation, price drivers, clean spark spread, today's wind / solar forecast | Energy-Charts API |
 | `TankerkoenigLoader` (key) | Germany-wide E5, E10 and diesel price statistics | Tankerkönig / MTS-K |
+| `InfraNodeFuelLoader` | Keyless city-level E5/E10/diesel snapshot (fallback) | InfraNode |
+| `EuropeanCommissionFuelHistoryLoader` | Weekly taxed fuel-price history workbook | European Commission |
 | `WeatherDataLoader` | seven-day wind / solar / temperature outlook for Germany | Open-Meteo |
 | `GasStorageLoader` (key) | EU and country gas storage, band, flows, utilisation, fill outlook; LNG send-out and tank fill | GIE AGSI+ and ALSI |
 | `EntsoeLoader` (key) | day-ahead prices by zone, load and wind / solar forecasts, forecast error, actual generation, cross-border flows, imbalance prices, outages | ENTSO-E |
-| `EnergyQuantifiedLoader` (key) | forecasts, time series, exchange front-month settlements, curve search | Energy Quantified |
-| `EnergyFundamentalsLoader` | EIA weekly inventories with 5-year bands, CFTC managed-money positioning, ESMA European energy-derivative positions | EIA, CFTC, ESMA |
+| `EnergyQuantifiedLoader` (key) | forecasts + run-to-run revisions, time series, exchange settlements/liquidity (front month, OI/volume), curve search | Energy Quantified |
+| `RebaseEnergyLoader` (key/open) | German price/load/wind/solar actuals | Rebase Grid |
+| `EnergyFundamentalsLoader` | EIA weekly inventories with 5-year bands + consensus surprises, CFTC managed-money positioning, ESMA European energy-derivative positions | EIA, CFTC, ESMA |
 | `RamPriceLoader` | Daily computer RAM prices: US retail DDR5 kits and DRAM spot chips (USD) | GeniusTechLab / MemoryIndex (free JSON, CC BY 4.0) |
 | `NewsFeedClient` | RSS / Atom, FinNews, Trading Economics, Eurex events | feeds |
 
@@ -21,7 +24,9 @@ Method reference: [DATA_LOADERS_API.md](DATA_LOADERS_API.md) (generated).
 ## Design rules
 
 1. **Standalone.** `data_loading.py` imports no project module. Copy the file into any project; it needs
-   `pandas numpy requests yfinance` (and `xlrd` for EIA). `NewsFeedClient` additionally needs the same file and `feedparser`.
+   `pandas numpy requests yfinance` (and `xlrd` for EIA; `exchange-calendars`/`pandas-market-calendars`
+   only for the Market Hours calendars in `Newsletter.py`, not here). `NewsFeedClient` additionally needs
+   the same file and `feedparser`.
 2. **Settings are class attributes in UPPER_CASE** with working defaults (URLs, tickers, windows).
    Override per instance: `PowerDataLoader(POWER_COUNTRY="fr", POWER_BIDDING_ZONE="FR")`.
    Unknown names raise `AttributeError`, so typos are caught immediately.
@@ -36,9 +41,11 @@ Method reference: [DATA_LOADERS_API.md](DATA_LOADERS_API.md) (generated).
 
 ## Loaders that need an API key
 
-`GasStorageLoader`, `EntsoeLoader` and `EnergyQuantifiedLoader` read the key from `API_KEY` (setting) or from the environment
-variable named by `API_KEY_ENV` (class default, for example `ENTSOE_API_KEY`). Without a key every method raises
-`MissingApiKey`, which the main script treats as "skip this section quietly". Details: [API_KEYS.md](API_KEYS.md).
+`GasStorageLoader`, `TankerkoenigLoader`, `EntsoeLoader`, `EnergyQuantifiedLoader` and `RebaseEnergyLoader`
+read the key from `API_KEY` (setting) or from the environment variable named by `API_KEY_ENV`
+(class default, for example `ENTSOE_API_KEY`; Rebase uses the mixed-case `RebaseEnergyAPI`). Without a key
+every method raises `MissingApiKey`, which the main script treats as "skip this section quietly"
+(Rebase retries open access when its key is rejected). Details: [API_KEYS.md](API_KEYS.md).
 `data_loading.load_env_file(".env")` reads a simple `.env` file into the environment.
 
 ## Using a loader elsewhere

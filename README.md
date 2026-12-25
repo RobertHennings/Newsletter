@@ -32,7 +32,7 @@ See [docs/EMAIL.md](docs/EMAIL.md) for the e-mail details (which variant to use 
 | `util.py` | Small project helpers: folders, report window (calendar week), logging, e-mail message builder | config, data_loading |
 | `Newsletter.py` | **Main**: one `section_*` function per report section, assembly of PDF / HTML / e-mail | all of the above |
 | `tools/check_sources.py` | Health check: is every data source still alive? | loaders |
-| `tests/test_key_loaders.py` | Offline tests of the key-based loaders with mocked responses | loaders |
+| `tests/test_*.py` | Offline tests (mocked responses, no network/keys): key loaders, bias/liquidity/revisions/vol, hours, events, rates, RAM | loaders |
 | `tools/gen_loader_docs.py` | Regenerates `docs/DATA_LOADERS_API.md` | loaders |
 | `docs/` | Guides (see below) | |
 
@@ -80,15 +80,22 @@ PNG export of the charts uses `kaleido`, which needs a Chrome / Chromium. If cha
 ## Sections (order set in `config.ENABLED_SECTIONS`)
 
 Energy dashboard with trading takeaways, a rule-based directional bias scorecard for the energy futures
-(trend, curve, storage and positioning), energy prices and performance, spreads (3-2-1 crack, Brent-WTI, TTF-HH),
-risk monitor and correlations, forward curves and term structure, US fundamentals (EIA, 5-year bands), positioning
-(CFTC managed money), German power (day-ahead, price statistics and drivers, clean spark spread, generation mix),
+(trend, curve, storage and positioning; TTF/carbon prefer EQ settlements, with a walk-forward trend-core
+backtest), a source-status/freshness appendix, market hours (today's regular exchange sessions in Berlin time:
+EPEX/EEX, ICE, CME Globex, Eurex, Xetra, LSE, LME, US equities and China futures, DST-aware),
+a forecast update timeline (ECMWF/GFS/ICON dissemination windows plus EPEX/EIA/CFTC event times),
+an event-risk week view (EIA/CFTC fixtures, energy macro releases and WTI/Henry Hub expiries),
+energy prices and performance, spreads (3-2-1 crack, Brent-WTI, TTF-HH),
+(market hours use the free offline exchange_calendars / pandas_market_calendars libraries where available),
+risk monitor (realised + options-implied vol term structure/cones) and correlations, forward curves with
+contract liquidity/roll state and EQ settlement OI, US fundamentals (EIA vs 5-year bands and vs consensus), positioning
+(CFTC managed money, ESMA), German power (day-ahead, price statistics and drivers, clean spark spread, generation mix),
 energy headlines, economic calendar (energy-relevant rows shaded), performance tables, euro yield curve, Eurex events
 and statistics, German bond auctions, Euribor, general market news.
 
-Also included: central bank rates (BIS), sovereign ratings, curve formations, corporate credit spreads, German government
+Also included: central bank rates (BIS with FRED fallback while BIS is down), sovereign ratings, curve formations, corporate credit spreads, German government
 bond duration proxies (instead of the blocked Bund futures feed), a seven-day weather-based wind, solar and temperature outlook,
-and computer RAM prices (US retail DDR5 kits and DRAM spot chips in USD, GeniusTechLab/MemoryIndex free feed, CC BY 4.0).
+EQ forecast run-to-run revisions, and computer RAM prices (US retail DDR5 kits and DRAM spot chips in USD, GeniusTechLab/MemoryIndex free feed, CC BY 4.0).
 
 **Factor Olympics** compares small-cap, large-cap, momentum, value, quality, low-volatility and profitability ETF
 proxies with SPY, ranking YTD return and charting adjusted-price history. These are long-only ETF proxies, not academic
@@ -114,9 +121,8 @@ Known remaining limits are listed in [docs/MAINTENANCE.md](docs/MAINTENANCE.md).
 ## Data sources
 
 Keyless: Yahoo Finance (prices, futures, bond ETFs), Energy-Charts / Fraunhofer ISE (German power), Open-Meteo (weather), EIA (US inventories), CFTC
-(positioning), ECB (yield curve), BIS (policy rates), FRED (credit spreads, US Treasuries), Wikipedia (ratings), TradingView (economic calendar), Deutsche Finanzagentur (auctions), Eurex,
-Euribor-rates.eu, the GeniusTechLab/MemoryIndex RAM price feed, the FinNews library and the RSS feeds listed in `config.py`. With keys: GIE AGSI+, ENTSO-E, Energy Quantified and Rebase Grid (which may also permit open access). Respect each provider's terms of use. Yahoo, TTF and
-carbon series are indicative proxies, not exchange settlements; verify levels before trading on them.
+(positioning), ECB (yield curve), BIS (policy rates, FRED fallback while BIS is down), FRED (credit spreads, US Treasuries), Wikipedia (ratings), TradingView (economic calendar), Deutsche Finanzagentur (auctions), Eurex,
+Euribor-rates.eu, the GeniusTechLab/MemoryIndex RAM price feed, CondorEdge delayed options surfaces, the FinNews library and the RSS feeds listed in `config.py`. With keys: GIE AGSI+, ENTSO-E, Energy Quantified, Tankerkönig and Rebase Grid (which may also permit open access). Respect each provider's terms of use. Yahoo TTF/carbon series remain proxies where EQ settlements are unavailable; the Source Status appendix labels each row's provenance and freshness.
 
 ## Conventions
 

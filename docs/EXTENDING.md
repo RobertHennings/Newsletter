@@ -58,7 +58,7 @@ All helpers are in `styling.py`; each returns a flowable with an HTML twin attac
 | `st.build_performance_table({title: df})` | green / red performance blocks |
 | `st.build_news_table(df)` | clickable headlines |
 | `st.bullets([...])`, `st.note(text)`, `st.source_note(text)` | text; reportlab mini-markup (`<b>`, `<font color>`, `<a href>`) |
-| `st.line_chart / bar_chart / panel_chart / multi_panel_chart / band_chart / heatmap_chart` | plotly figures in the house style |
+| `st.line_chart / bar_chart / panel_chart / multi_panel_chart / band_chart / heatmap_chart / session_strip_chart` | plotly figures in the house style; market-data provenance/freshness rows use `build_table` in the Source Status appendix |
 | `_chart_or_note(fig, filename, height)` (main file) | export PNG and wrap as image, or a note if export failed |
 | `KeepTogether([...])` | keep a caption and its chart on one PDF page |
 

@@ -1,15 +1,40 @@
 # API-key sources
 
-Five sources can use a key. Everything else in the project is free and keyless. The loaders, sections, config entries
-and tests for the key sources are already in place, so switching one on is only a matter of providing the key.
+Six data sources can use a key (Tankerkönig included below). Everything else in the project is free and keyless.
+The loaders, sections, config entries and tests for the key sources are already in place, so switching one on is
+only a matter of providing the key. All six were live-checked against the real APIs on 24 Dec 2026
+(`tools/check_sources.py`); GIE, ENTSO-E day-ahead/load/forecasts/flows/outages, Energy Quantified and Tankerkönig
+returned OK, ENTSO-E imbalance (A85) has no published DE-LU series and its section skips with the platform's reason.
 
 | Source | Loader class | Environment variable | Sections it feeds | Where to get the key |
 |---|---|---|---|---|
 | GIE AGSI+ (EU gas storage) | `GasStorageLoader` | `GIE_API_KEY` | `gas_storage`, `lng` | https://agsi.gie.eu, free account, key in the account settings; one key also covers ALSI (LNG) |
 | ENTSO-E Transparency Platform | `EntsoeLoader` | `ENTSOE_API_KEY` | `entsoe_zones`, `entsoe_forecasts`, `entsoe_accuracy`, `entsoe_flows`, `entsoe_imbalance`, `entsoe_outages` | https://transparency.entsoe.eu, register, then e-mail the support desk (subject "Restful API access") to enable the token |
-| Energy Quantified | `EnergyQuantifiedLoader` | `EQ_API_KEY` | `eq_forecasts`, `eq_accuracy`, `eq_futures` | https://energyquantified.com, free key with limited catalogue |
+| Energy Quantified | `EnergyQuantifiedLoader` | `EQ_API_KEY` | `eq_forecasts`, `eq_accuracy`, `eq_futures`, plus TTF settlements in `energy_bias`, `source_status` | https://energyquantified.com, free key with limited catalogue |
 | Rebase Grid | `RebaseEnergyLoader` | `RebaseEnergyAPI` | `rebase_grid` | https://www.rebase.energy/grid-api; the configured Rebase endpoints can also allow lower-rate open access |
-| FRED (optional) | `MacroDataLoader` | `FRED_API_KEY` | credit spreads, US curve | https://fred.stlouisfed.org/docs/api/api_key.html; works without key |
+| Tankerkönig (optional) | `TankerkoenigLoader` | `TANKERKOENIG_API_KEY` | `fuel_prices` (national statistics; InfraNode Kiel fallback is keyless) | https://creativecommons.tankerkoenig.de |
+| FRED (optional) | `MacroDataLoader` | `FRED_API_KEY` | credit spreads, US curve, BIS-fallback central-bank rates | https://fred.stlouisfed.org/docs/api/api_key.html; works without key |
+
+## GitHub Actions secrets
+
+The daily and monthly workflows read these **repository secrets** (Settings → Secrets and variables → Actions).
+Names must match exactly — including the mixed-case `RebaseEnergyAPI`. Optional keys may be left unset;
+their sections then skip or fall back as documented.
+
+| Secret | Used by | Required for a full cloud run? |
+|---|---|---|
+| `GIE_API_KEY` | daily + monthly | only for `gas_storage` / `lng` |
+| `ENTSOE_API_KEY` | daily + monthly | only for the ENTSO-E sections |
+| `EQ_API_KEY` | daily + monthly | only for EQ sections and TTF settlement rows |
+| `RebaseEnergyAPI` | daily + monthly | optional (open tier works, lower rate limits) |
+| `FRED_API_KEY` | daily + monthly | optional (CSV endpoint works without it) |
+| `TANKERKOENIG_API_KEY` | daily + monthly | optional (InfraNode fallback is keyless) |
+| `SENDER_EMAIL` | daily only | yes, if the cloud run should send mail |
+| `SENDER_PASSWORD` | daily only | yes, if the cloud run should send mail |
+| `RECIPIENT_EMAIL` | daily only | yes, if the cloud run should send mail |
+
+`NEWSLETTER_SMTP_PASSWORD` in `.env.example` is only for the built-in SMTP path with local config users;
+the active `send_newsletter()` code reads `SENDER_EMAIL` / `SENDER_PASSWORD` directly.
 
 ## Switching a source on
 
@@ -53,15 +78,19 @@ proxies because it does not simulate a custom roll schedule or collateral intere
 - Bidding zones are mapped to EIC codes in `EntsoeLoader.ENTSOE_ZONES`; add zones there.
 - `ENTSOE_PRICE_ZONES` selects the zones of the cross-border price table, `ENTSOE_HOME_ZONE` the zone for load and forecasts.
 - The platform answers a missing period with an "Acknowledgement" document; the loader turns it into a readable error.
-- Not verified against the live API because no key was available during development: the XML parser was tested with
-  documents in the platform's format, and the request parameters follow the official API guide.
-  If a call returns an error on first use, `python tools/check_sources.py ENTSO` shows the reason.
+- Verified live on 24 Dec 2026 with a real token: day-ahead (A44), load forecast/actual (A65), wind/solar
+  forecast (A69), actual generation (A75), cross-border flows (A11) and outages (A77/A80) return data.
+  A85 imbalance prices return "No matching data found" for DE-LU even over a full week — the series is
+  not published for that control area, so `entsoe_imbalance` skips with that reason.
+- The platform gateway intermittently answers HTTP 599 with a JSON body; `_roots` retries 429/503/599
+  and surfaces the platform's message for other errors instead of a raw XML parse error.
 
 ## GIE AGSI+ notes
 
 - Regions are set in `GAS_STORAGE_REGIONS` (`eu` for the EU aggregate, otherwise a two-letter country code).
 - Five years of history are downloaded (paged, 300 rows per request) to build the seasonal band; results are cached per run.
-- Like ENTSO-E, the parser was tested with a response in the documented format, not against the live service.
+- Verified live on 24 Dec 2026: summary, flows, outlook and LNG checks all returned OK. The manual says
+  `gasDayStart`, live data uses `gasDayStartedOn`; both are handled.
 
 ## What each key unlocks (analysis per source)
 
@@ -80,6 +109,8 @@ Built from the vendor documentation: GIE API manual v013, ENTSO-E RESTful API gu
 | Energy Quantified | `eq_forecasts` | Latest wind, solar, load, residual forecasts (needs a subscription for the curves) | instances / timeseries |
 | Energy Quantified | `eq_accuracy` | Day-ahead model forecast vs actual, bias and MAE | `instances.relative` + actuals |
 | Energy Quantified | `eq_futures` | Front-month history and forward strip (EEX power, TTF, EUA) | OHLC curves |
+| Energy Quantified | `energy_bias`, `source_status` | TTF (and EUA when subscribed) exchange settlements replace Yahoo proxies for price/momentum/MA inputs | `get_settlement_summary` (OHLC front-month) |
+| Energy Quantified | `eq_forecasts` (revision table) | Latest vs previous `ec` instance revisions for wind/solar/load and residual load | `instances.load/list` (issued/created metadata) |
 | Rebase Grid | `rebase_grid` | Recent German day-ahead price, load, wind and solar actuals; simplified residual load and freshness | `/entities/{entity}/timeseries/{slug}/values` |
 | Energy Quantified | `epex_spot`, `eex_settlements`, `power_benchmarks` | Hourly EPEX prices, EEX Base/Peak settlements and historical price-return proxies | subscribed TIMESERIES and OHLC curves |
 | Tankerkönig | `fuel_prices` | Nationwide Super E5, Super E10 and diesel mean / median price snapshot | `/api/v4/stats` (requires `TANKERKOENIG_API_KEY`) |
@@ -92,14 +123,15 @@ Tuning knobs, all in `config.py`: `GAS_STORAGE_REGIONS`, `LNG_REGIONS`, `GAS_OUT
 
 ## First live run checklist
 
-The GIE, ENTSO-E and Energy Quantified API loaders have offline mocked-response checks (`python tests/test_key_loaders.py`),
-which verify parsing behavior, not live access. The Rebase Grid integration uses `tools/check_sources.py rebase` for a
-live request check; it retries without the configured key after a 401. On the first run with real keys:
+Done on 24 Dec 2026 with the keys in `.env` (`python tools/check_sources.py`): GIE, ENTSO-E (except A85,
+see below), Energy Quantified, Tankerkönig and Rebase all returned OK; FRED worked without needing its key.
+Re-running the checklist after rotating keys or changing subscriptions:
 
-1. `python tools/check_sources.py key` - every line should turn from NOKEY to OK. Failures show the vendor message.
+1. `python tools/check_sources.py` - every keyed line should turn from NOKEY to OK. Failures show the vendor message.
 2. ENTSO-E: access is granted by e-mail to transparency@entsoe.eu (subject "Restful API access"); a 401 means it is not active yet.
 3. Energy Quantified: the free tier only shows the last 30 days of forecast instances and part of the catalogue. Run
    `EnergyQuantifiedLoader().search_curves("...")` and put accessible names in `EQ_*_CURVES`. Entries may also be search
    phrases; the loader resolves them and prefers curves your key can read.
 4. GIE: the manual says `gasDayStart`, live data uses `gasDayStartedOn`; both are handled. If a column is empty, compare with the raw JSON.
-5. ENTSO-E imbalance (A85) uses the control area EIC from `ENTSOE_CONTROL_AREAS`; correct it if the response is empty.
+5. ENTSO-E imbalance (A85) uses the control area EIC from `ENTSOE_CONTROL_AREAS`; DE-LU publishes no A85 series
+   ("No matching data found"), so that section skips until/unless the TSO publishes it.

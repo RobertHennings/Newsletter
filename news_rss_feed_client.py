@@ -109,6 +109,7 @@ class NewsFeedClient(BaseLoader):
     }
     EUREX_FEED_URL = "https://www.eurex.com/ex-en/trade/trading-calendar/2800!tc-rss"
     EUREX_FILTER_MODE = "Instrument"
+    EUREX_EVENT_HORIZON_DAYS = 30
     EUREX_INSTRUMENTS = [
         "Three-Month EURIBOR Futures",
         "Options on Three-Month EURIBOR Futures",
@@ -408,8 +409,8 @@ class NewsFeedClient(BaseLoader):
         if df.empty:
             return pd.DataFrame(columns=["Published", "Instrument"])
         df["Published"] = pd.to_datetime(df["Published"], utc=True, errors="coerce").dt.tz_convert(self.TIMEZONE)
-        df = df[df["Title"].str.startswith("Last Trading Day for ")].copy()
-        df["Instrument"] = df["Title"].str.replace("Last Trading Day for ", "", regex=False)
+        df = df[df["Title"].str.contains("Last Trading Day", case=False, na=False)].copy()
+        df["Instrument"] = df["Title"].str.replace(r"(?i)^Last Trading Day for ", "", regex=True)
         df = df[(df["Published"] >= week_start) & (df["Published"] <= week_end)]
         if mode == "Instrument":
             wanted = {i.lower() for i in instruments}

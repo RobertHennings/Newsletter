@@ -1,17 +1,22 @@
-pandas>=2.2
-numpy
-requests
-yfinance>=0.2.40
-plotly>=5.20
-streamlit>=1.38
-kaleido>=1.0
-reportlab
-feedparser
-beautifulsoup4
-lxml
-xlrd>=2.0
-openpyxl
-pillow
-FinNews                 # CNBC / WSJ / FT / Reuters feeds
-setuptools<81           # FinNews needs pkg_resources
-energyquantified        # only used when EQ_API_KEY is set
+# Pinned 2026-12-24 from the working venv (pip freeze). Bump deliberately and re-run
+# the full build + tools/check_sources.py after any change; pandas/yfinance/plotly/kaleido
+# are the usual breakers (see docs/MAINTENANCE.md).
+pandas==3.1.1
+numpy==2.5.5
+requests==2.34.2
+yfinance==1.8.0
+plotly==7.2.0
+streamlit==1.67.0
+kaleido==1.5.2
+reportlab==5.1.2
+feedparser==6.0.14
+beautifulsoup4==4.15.0
+lxml==6.2.1
+xlrd==2.0.2
+openpyxl==3.1.5
+pillow==13.0.0
+FinNews==1.1.0            # CNBC / WSJ / FT / Reuters feeds
+setuptools==80.10.2        # FinNews needs pkg_resources (must stay <81)
+energyquantified==0.19     # only used when EQ_API_KEY is set
+exchange-calendars==4.13.4 # offline exchange calendars for the Market Hours section
+pandas-market-calendars==5.7.2 # CME Globex / China futures calendars (Market Hours)

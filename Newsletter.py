@@ -147,7 +147,23 @@ def _trading_takeaways() -> List[str]:
                 else "US gas stocks near their 5-year norm, no storage edge in gas"
             )
         takeaway = "<b>US stocks vs 5y average:</b> " + ", ".join(parts) + "."
-        return takeaway + (" <b>Read:</b> " + "; ".join(reads) + "." if reads else "")
+        result = takeaway + (" <b>Read:</b> " + "; ".join(reads) + "." if reads else "")
+        try:
+            calendar = MACRO.get_economic_calendar(
+                start_date=pd.Timestamp.now().normalize() - pd.Timedelta(days=7), coming_days=8
+            )
+            surprises = FUNDAMENTALS.get_eia_surprises(
+                FUNDAMENTALS.get_eia_summary(), calendar
+            ).set_index("Series")
+            if "US Crude Stocks ex SPR" in surprises.index:
+                surprise = float(surprises.loc["US Crude Stocks ex SPR", "Surprise"])
+                result += (
+                    f" Latest EIA crude surprise {surprise:+.1f} mb vs consensus"
+                    f" ({'looser than expected, bearish crude' if surprise > 0 else 'tighter than expected, bullish crude'})."
+                )
+        except Exception as exc:  # noqa: BLE001 - surprise context is optional
+            logger.info("Storage surprise context skipped: %s", exc)
+        return result
 
     def curves() -> str:
         """Curve shape of WTI and Henry Hub.
@@ -305,6 +321,95 @@ def _trading_takeaways() -> List[str]:
     return out
 
 
+def _latest_yahoo_date(ticker: str) -> pd.Timestamp:
+    """Latest available Yahoo close date for one ticker (freshness provenance helper).
+
+    Args:
+        ticker (str): Yahoo Finance ticker symbol.
+
+    Returns:
+        pd.Timestamp: Latest observation date, or NaT when unavailable.
+    """
+    try:
+        hist = MARKET.get_price_history({ticker: ticker}, 10)
+        return pd.Timestamp(hist.index[-1]) if not hist.empty and ticker in hist else pd.NaT
+    except Exception:  # noqa: BLE001 - provenance is best-effort
+        return pd.NaT
+
+
+def _freshness_rows(win: Window) -> pd.DataFrame:
+    """Per-source freshness/status rows for the appendix sign-off table.
+
+    Args:
+        win (Window): Report-window dictionary with the issue date.
+
+    Returns:
+        pd.DataFrame: Source, Instrument/Series, Latest observation, Status rows.
+    """
+    rows: List[Dict[str, Any]] = []
+    today = pd.Timestamp(win["today"]).normalize()
+    for name, ticker in cfg.ENERGY_FUTURES.items():
+        latest = _latest_yahoo_date(ticker)
+        if pd.isna(latest):
+            status = "Proxy/unavailable"
+        elif latest >= today - pd.Timedelta(days=4):
+            status = "Fresh"
+        elif latest >= today - pd.Timedelta(days=10):
+            status = "Stale"
+        else:
+            status = "Old"
+        source = "Yahoo Finance proxy" if name in {"TTF Gas (EUR/MWh)", "Carbon ETC (CO2.L)"} else "Yahoo Finance"
+        rows.append({"Source": source, "Series": name, "Latest observation": latest, "Status": status})
+    try:
+        eq_summary = EQ.get_settlement_summary()
+        for _, row in eq_summary.iterrows():
+            as_of = pd.Timestamp(row["As of"])
+            status = "Fresh" if as_of >= today - pd.Timedelta(days=4) else "Stale" if as_of >= today - pd.Timedelta(days=10) else "Old"
+            rows.append(
+                {"Source": "Energy Quantified settlements", "Series": str(row["Curve"]), "Latest observation": as_of, "Status": status}
+            )
+    except Exception as exc:  # noqa: BLE001 - EQ is optional in the appendix too
+        logger.info("Source-status appendix: EQ settlements unavailable: %s", exc)
+    try:
+        ram = RAM.get_ram_prices(days=7)
+        if not ram.empty:
+            latest = pd.Timestamp(ram.index[-1])
+            status = "Fresh" if latest >= today - pd.Timedelta(days=4) else "Stale"
+            rows.append({"Source": "GeniusTechLab/MemoryIndex", "Series": "RAM prices", "Latest observation": latest, "Status": status})
+    except Exception as exc:  # noqa: BLE001
+        logger.info("Source-status appendix: RAM prices unavailable: %s", exc)
+    frame = pd.DataFrame(rows)
+    if not frame.empty:
+        frame["Latest observation"] = pd.to_datetime(frame["Latest observation"]).dt.strftime("%d %b %Y")
+    return frame
+
+
+def section_source_status(win: Window) -> List:
+    """Appendix sign-off: per-source freshness and proxy status for this issue.
+
+    Args:
+        win (Window): Report-window dictionary with the issue date.
+
+    Returns:
+        List: List of output flowables or records described above.
+    """
+    frame = _freshness_rows(win)
+    if frame.empty:
+        return [st.heading("Source Status & Freshness"), st.note("No freshness rows available.")]
+    return [
+        st.heading(
+            "Source Status & Freshness",
+            "Appendix sign-off: latest observation per key series (proxy rows are labelled, not hidden)",
+        ),
+        st.build_table(frame, st.table_style_eurex_events, col_widths=[170, 170, 80, 67]),
+        st.note(
+            "Fresh = within 4 calendar days of the report date; Stale = within 10 days; Old = older. "
+            "TTF/carbon use EQ settlements when the key allows and Yahoo proxies otherwise (see bias section)."
+        ),
+        st.source_note("Loader-level latest-observation dates; see each section's source note for licensing terms."),
+    ]
+
+
 def section_energy_dashboard(win: Window) -> List:
     """Headline tiles (oil, gas, power, spreads) and an automatic 'key moves' list.
 
@@ -407,6 +512,36 @@ def section_energy_dashboard(win: Window) -> List:
     ]
 
 
+def _eq_settlement_rows() -> Tuple[pd.DataFrame, List[str]]:
+    """EQ exchange settlements mapped onto the bias-scorecard instruments, if the key works.
+
+    Returns:
+        Tuple[pd.DataFrame, List[str]]: (performance-shaped frame indexed by instrument, source notes).
+    """
+    mapping = {
+        "TTF gas": "TTF Gas (EUR/MWh)",
+        "EUA carbon": "Carbon ETC (CO2.L)",
+    }
+    try:
+        summary = EQ.get_settlement_summary().set_index("Curve")
+    except Exception as exc:  # noqa: BLE001 - no key or no subscribed curve: keep the Yahoo proxies
+        logger.info("EQ settlements unavailable for the bias scorecard (%s); using Yahoo proxies", exc)
+        return pd.DataFrame(), []
+    rows: Dict[str, Dict[str, Any]] = {}
+    notes: List[str] = []
+    for curve_label, instrument in mapping.items():
+        if curve_label not in summary.index:
+            continue
+        row = summary.loc[curve_label]
+        rows[instrument] = {
+            "Price": float(row["Latest"]),
+            "30-Day %": float(row["30-day %"]) if pd.notna(row["30-day %"]) else np.nan,
+            "vs 50d MA %": float(row["vs 50d MA %"]) if pd.notna(row["vs 50d MA %"]) else np.nan,
+        }
+        notes.append(f"{instrument} from EQ settlements (as of {pd.Timestamp(row['As of']):%d %b %Y})")
+    return pd.DataFrame.from_dict(rows, orient="index"), notes
+
+
 def section_energy_bias(win: Window) -> List:
     """Rule-based directional bias scorecard for the energy futures complex.
 
@@ -418,6 +553,16 @@ def section_energy_bias(win: Window) -> List:
     """
     performance = MARKET.get_performance_table(cfg.ENERGY_FUTURES)
     risk = MARKET.get_market_risk_table(cfg.ENERGY_FUTURES)
+    eq_rows, eq_notes = _eq_settlement_rows()
+    if not eq_rows.empty:
+        for instrument, values in eq_rows.iterrows():
+            if instrument in performance.index:
+                performance.loc[instrument, "Price"] = values["Price"]
+                performance.loc[instrument, "30-Day %"] = values["30-Day %"]
+            risk = risk.set_index("Instrument")
+            if instrument in risk.index:
+                risk.loc[instrument, "vs 50d MA %"] = values["vs 50d MA %"]
+            risk = risk.reset_index()
     try:
         curve_structure = MARKET.get_curve_structure(
             {label: MARKET.get_commodity_futures_curve(root, label) for label, root in cfg.COMMODITY_FUTURES.items()}
@@ -437,6 +582,11 @@ def section_energy_bias(win: Window) -> List:
         storage = None
     bias = MARKET.get_energy_bias(performance, risk, curve_structure, positioning, storage)
     bias = bias.sort_values(["Score", "Instrument"], ascending=[False, True]).reset_index(drop=True)
+    try:
+        backtest_stats, _ = MARKET.get_bias_backtest(cfg.ENERGY_FUTURES)
+    except Exception as exc:  # noqa: BLE001 - validation context is optional
+        logger.info("Bias backtest unavailable: %s", exc)
+        backtest_stats = pd.DataFrame()
     shown = (
         bias[["Instrument", "Bias", "Conviction", "Score", "Trend", "Curve", "Fundamental", "Positioning"]]
         .rename(columns={"Fundamental": "Storage", "Positioning": "CFTC pos."})
@@ -479,7 +629,7 @@ def section_energy_bias(win: Window) -> List:
         bullets.append(
             "<b>No directional edge:</b> " + ", ".join(str(name) for name in neutral["Instrument"]) + "."
         )
-    return [
+    output: List = [
         st.heading(
             "Directional Bias: Energy Futures",
             "Rule-based long / short / neutral scorecard from trend, curve, storage and positioning",
@@ -490,15 +640,486 @@ def section_energy_bias(win: Window) -> List:
             col_widths=[145, 56, 64, 36, 42, 42, 48, 54],
         ),
         *st.bullets(bullets),
+    ]
+    if not backtest_stats.empty:
+        bt = backtest_stats.copy()
+        bt_shown = _fmt_cols(
+            bt[
+                [
+                    "Instrument",
+                    "Hit rate %",
+                    "Avg active %",
+                    "Cum. net %",
+                    "Max DD %",
+                    "Trades",
+                    "Fwd 5d hit %",
+                    "Fwd 20d hit %",
+                ]
+            ],
+            {
+                "Hit rate %": "{:.1f}",
+                "Avg active %": "{:+.3f}%",
+                "Cum. net %": "{:+.1f}%",
+                "Max DD %": "{:.1f}%",
+                "Fwd 5d hit %": "{:.1f}",
+                "Fwd 20d hit %": "{:.1f}",
+            },
+        )
+        output += [
+            Spacer(1, 6),
+            st.note(
+                "<b>Trend-core validation</b> (walk-forward, prior-close signal, "
+                f"{cfg.BIAS_BACKTEST_COST_BPS:g} bps per position change; curve/storage/positioning "
+                "sub-scores have no historical reconstruction and are not backtested here)"
+            ),
+            st.build_table(
+                bt_shown,
+                st.table_style_eurex_events,
+                col_widths=_equal_widths(bt_shown, 120),
+            ),
+        ]
+    return output + [
         st.note(
             "Score = 2x trend (price vs 50-day MA and 30-day momentum must agree) + curve "
             "(backwardation long / contango short; only WTI and Henry Hub have curves here) "
             "+ storage (US stocks vs 5-year average, applied to Brent as a proxy) "
             "+ positioning (CFTC 3-year percentile extremes >=90 / <=10 count against the crowd). "
             "Blank sub-scores mean that input is unavailable for the instrument. "
-            "Educational signal summary, not financial advice or a trading recommendation."
+            + ("; ".join(eq_notes) + ". " if eq_notes else "TTF/carbon rows use Yahoo proxies when EQ settlements are unavailable. ")
+            + "Educational signal summary, not financial advice or a trading recommendation."
         ),
-        st.source_note("Yahoo Finance (prices and curves), EIA (stocks), CFTC (positioning)."),
+        st.source_note("Yahoo Finance (prices and curves), EIA (stocks), CFTC (positioning)" + (", Energy Quantified settlements (TTF/carbon)." if eq_notes else ".")),
+    ]
+
+
+def _library_sessions(market: str, day_start: pd.Timestamp, day_end: pd.Timestamp) -> Optional[List[Tuple[pd.Timestamp, pd.Timestamp]]]:
+    """Sessions for one market from a free offline calendar library, or None to use config.
+
+    Holidays, early closes and lunch breaks come from the library; any import or
+    calendar failure returns None so the caller falls back to EXCHANGE_HOURS.
+
+    Args:
+        market (str): Market label as in EXCHANGE_CALENDAR_SOURCES.
+        day_start (pd.Timestamp): Tz-aware start of the report day in home time.
+        day_end (pd.Timestamp): Tz-aware end of the report day in home time.
+
+    Returns:
+        Optional[List[Tuple[pd.Timestamp, pd.Timestamp]]]: Tz-aware (start, end) sessions, or None.
+    """
+    source = cfg.EXCHANGE_CALENDAR_SOURCES.get(market)
+    if not source:
+        return None
+    library, calendar_name = source
+    home_timezone = str(day_start.tz)
+    try:
+        if library == "exchange_calendars":
+            import exchange_calendars as xcals
+
+            calendar = xcals.get_calendar(calendar_name)
+            start_date = (day_start - pd.Timedelta(days=2)).date()
+            end_date = (day_end + pd.Timedelta(days=7)).date()
+            frame = calendar.schedule.loc[str(start_date):str(end_date)]
+            pairs: List[Tuple[pd.Timestamp, pd.Timestamp]] = []
+            for _, row in frame.iterrows():
+                open_ts, close_ts = pd.Timestamp(row["open"]), pd.Timestamp(row["close"])
+                segments = [(open_ts, close_ts)]
+                if pd.notna(row.get("break_start")) and pd.notna(row.get("break_end")):
+                    segments = [(open_ts, pd.Timestamp(row["break_start"])), (pd.Timestamp(row["break_end"]), close_ts)]
+                pairs.extend(segments)
+            return [(s.tz_convert(home_timezone), e.tz_convert(home_timezone)) for s, e in pairs]
+        if library == "pandas_market_calendars":
+            import pandas_market_calendars as mcal
+
+            calendar = mcal.get_calendar(calendar_name)
+            frame = calendar.schedule(
+                start_date=str((day_start - pd.Timedelta(days=2)).date()),
+                end_date=str((day_end + pd.Timedelta(days=7)).date()),
+            )
+            pairs = []
+            for _, row in frame.iterrows():
+                open_ts = pd.Timestamp(row["market_open"])
+                close_ts = pd.Timestamp(row["market_close"])
+                segments = [(open_ts, close_ts)]
+                if "night_close" in frame.columns and pd.notna(row.get("night_close")):
+                    day_open = pd.Timestamp(row["day_open"]) if pd.notna(row.get("day_open")) else open_ts
+                    segments = [(open_ts, pd.Timestamp(row["night_close"])), (day_open, close_ts)]
+                if pd.notna(row.get("break_start")) and pd.notna(row.get("break_end")):
+                    break_start = pd.Timestamp(row["break_start"])
+                    break_end = pd.Timestamp(row["break_end"])
+                    split: List[Tuple[pd.Timestamp, pd.Timestamp]] = []
+                    for seg_start, seg_end in segments:
+                        if seg_start < break_start and seg_end > break_end:
+                            split.append((seg_start, break_start))
+                            split.append((break_end, seg_end))
+                        else:
+                            split.append((seg_start, seg_end))
+                    segments = split
+                pairs.extend(segments)
+            return [(s.tz_convert(home_timezone), e.tz_convert(home_timezone)) for s, e in pairs]
+    except Exception as exc:  # noqa: BLE001 - any library problem falls back to the config schedule
+        logger.warning("Market Hours: calendar '%s' unavailable for %s (%s); using config hours", calendar_name, market, exc)
+    return None
+
+
+def _exchange_sessions(
+    day: pd.Timestamp, reference: pd.Timestamp, home_timezone: str
+) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    """Today's sessions per market in home time, plus a status table.
+
+    Markets with a library calendar (EXCHANGE_CALENDAR_SOURCES) use its holidays,
+    early closes and breaks; the rest (EPEX 24/7, ICE Brent, LME, US overnight)
+    use the regular config schedules in EXCHANGE_HOURS, which ignore holidays.
+
+    Args:
+        day (pd.Timestamp): Naive home-timezone date of the report day.
+        reference (pd.Timestamp): Naive home-timezone generation time for the status column.
+        home_timezone (str): IANA timezone all times are displayed in.
+
+    Returns:
+        Tuple[pd.DataFrame, pd.DataFrame]: Session bars (Market, Start, End, Label) for the
+        strip chart and a summary table (Market, Open, Close, Status, Next).
+    """
+    home_day = pd.Timestamp(day).normalize()
+    day_start = home_day.tz_localize(home_timezone)
+    day_end = day_start + pd.Timedelta(days=1)
+    generation = pd.Timestamp(reference).tz_localize(home_timezone)
+    config_schedules: Dict[str, Tuple[str, Dict[int, List[Tuple[str, str]]]]] = {}
+    for timezone, markets in cfg.EXCHANGE_HOURS.items():
+        for market, schedule in markets:
+            config_schedules[market] = (timezone, schedule)
+    for market, fallback in cfg.EXCHANGE_FALLBACK.items():
+        config_schedules.setdefault(market, fallback)
+    bars: List[Dict[str, Any]] = []
+    lookup: Dict[str, List[Tuple[pd.Timestamp, pd.Timestamp]]] = {}
+    for market in config_schedules:
+        intervals = _library_sessions(market, day_start, day_end)
+        if intervals is None:
+            timezone, schedule = config_schedules[market]
+            intervals = []
+            local_today = pd.Timestamp(day).tz_localize(timezone).normalize()
+            for offset in (-1, 0, 1):
+                local_date = (local_today + pd.Timedelta(days=offset)).normalize()
+                for open_text, close_text in schedule.get(local_date.weekday(), []):
+                    start = local_date + pd.Timedelta(hours=int(open_text[:2]), minutes=int(open_text[3:]))
+                    end = local_date + pd.Timedelta(hours=int(close_text[:2]), minutes=int(close_text[3:]))
+                    if end <= start:
+                        end += pd.Timedelta(days=1)
+                    intervals.append((start.tz_convert(home_timezone), end.tz_convert(home_timezone)))
+        intervals = sorted(intervals)
+        merged: List[Tuple[pd.Timestamp, pd.Timestamp]] = []
+        for start, end in intervals:
+            if merged and start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+            else:
+                merged.append((start, end))
+        lookup[market] = merged
+        for start, end in merged:
+            if end > day_start and start < day_end:
+                bars.append(
+                    {
+                        "Market": market,
+                        "Start": start.tz_localize(None),
+                        "End": end.tz_localize(None),
+                        "Label": f"{market}: {start:%H:%M}–{end:%H:%M}",
+                    }
+                )
+    rows: List[Dict[str, Any]] = []
+    for market, intervals in lookup.items():
+        today_segments = [(s, e) for s, e in intervals if e > day_start and s < day_end]
+        current = next(((s, e) for s, e in intervals if s <= generation < e), None)
+        if current:
+            status = "Open"
+            nxt = min((e for _, e in intervals if e > generation), default=None)
+            next_text = f"closes {nxt:%H:%M}" if nxt is not None else "—"
+        else:
+            status = "Closed"
+            upcoming = next(((s, e) for s, e in intervals if s > generation), None)
+            next_text = (
+                f"opens {upcoming[0]:%H:%M}" + ("" if upcoming[0].date() == home_day.date() else f" ({upcoming[0]:%d %b})")
+                if upcoming
+                else "—"
+            )
+        if today_segments:
+            open_text = f"{min(s for s, _ in today_segments):%H:%M}"
+            close_text = f"{max(e for _, e in today_segments):%H:%M}"
+        else:
+            open_text = close_text = "—"
+        rows.append(
+            {
+                "Market": market,
+                "Open": open_text,
+                "Close": close_text,
+                "Status": status,
+                "Next": next_text,
+            }
+        )
+    return pd.DataFrame(bars), pd.DataFrame(rows)
+
+
+def section_exchange_hours(win: Window) -> List:
+    """Today's regular exchange sessions in Berlin time: strip chart, status table, deadlines.
+
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+
+    Returns:
+        List: List of output flowables or records described above.
+    """
+    timezone = cfg.TIMEZONE
+    generation = pd.Timestamp.now(tz=timezone).tz_localize(None)
+    sessions, summary = _exchange_sessions(win["today"], generation, timezone)
+    output: List = [
+        st.heading(
+            "Market Hours",
+            f"Today's sessions ({win['today']:%a %d %b %Y}), all times {timezone}; holidays for library calendars",
+        )
+    ]
+    if sessions.empty:
+        output.append(st.note("No regular sessions computed for today (weekend or holiday configuration)."))
+        return output
+    output.append(
+        *_chart_or_note(
+            st.session_strip_chart(sessions, now=generation, origin=win["today"]),
+            "ExchangeHours.png",
+            height=90 + 34 * sessions["Market"].nunique(),
+        )
+    )
+    if not summary.empty:
+        output.append(
+            st.build_table(
+                summary,
+                st.table_style_eurex_events,
+                col_widths=[185, 62, 62, 62, 116],
+            )
+        )
+    deadlines = [
+        f"{clock} — {label}"
+        for clock, label in cfg.EXCHANGE_DEADLINES
+        if pd.Timestamp(f"{win['today']:%Y-%m-%d} {clock}") > generation
+    ]
+    if deadlines:
+        output.append(st.note("<b>Still ahead today:</b> " + "; ".join(deadlines) + "."))
+    output.append(
+        st.note(
+            "Sessions come from the free offline calendar libraries exchange_calendars and "
+            "pandas_market_calendars (holidays, early closes and lunch breaks included) "
+            "where available, converted from each exchange's IANA timezone so daylight-saving "
+            "shifts are automatic. EPEX intraday (24/7), ICE Brent, LME and the US overnight "
+            "session use the regular config schedules in config.py, which ignore holidays."
+        )
+    )
+    output.append(
+        st.source_note(
+            "exchange_calendars / pandas_market_calendars (exchange-published calendars); "
+            "config schedules verified December 2026. EPEX intraday auction times per EPEX SPOT."
+        )
+    )
+    return output
+
+
+def _forecast_timeline(
+    day: pd.Timestamp, reference: pd.Timestamp, home_timezone: str
+) -> Tuple[pd.DataFrame, pd.DataFrame]:
+    """Today's forecast dissemination windows and fixed market events in home time.
+
+    Model windows are anchored to UTC cycles (converted, so DST is automatic);
+    fixed events are Berlin-local times, weekday-filtered where applicable.
+
+    Args:
+        day (pd.Timestamp): Naive home-timezone date of the report day.
+        reference (pd.Timestamp): Naive home-timezone generation time.
+        home_timezone (str): IANA timezone all times are displayed in.
+
+    Returns:
+        Tuple[pd.DataFrame, pd.DataFrame]: Session bars (Market, Start, End, Label) for the
+        strip chart and a summary table (Source, Window, Status, Next).
+    """
+    home_day = pd.Timestamp(day).normalize()
+    day_start = home_day.tz_localize(home_timezone)
+    day_end = day_start + pd.Timedelta(days=1)
+    generation = pd.Timestamp(reference).tz_localize(home_timezone)
+    bars: List[Dict[str, Any]] = []
+    lookup: Dict[str, List[Tuple[pd.Timestamp, pd.Timestamp]]] = {}
+    for label, (cycles, (start_off, end_off)) in cfg.FORECAST_UPDATE_WINDOWS.items():
+        intervals: List[Tuple[pd.Timestamp, pd.Timestamp]] = []
+        base_date = (day_start.tz_convert("UTC") - pd.Timedelta(days=1)).date()
+        for offset in range(3):
+            cycle_date = base_date + pd.Timedelta(days=offset)
+            for hour in cycles:
+                cycle = pd.Timestamp(f"{cycle_date} {hour:02d}:00", tz="UTC")
+                start = (cycle + pd.Timedelta(hours=start_off)).tz_convert(home_timezone)
+                end = (cycle + pd.Timedelta(hours=end_off)).tz_convert(home_timezone)
+                intervals.append((start, end))
+        intervals.sort()
+        lookup[label] = intervals
+        for start, end in intervals:
+            if end > day_start and start < day_end:
+                cycle_label = f"{start.tz_convert('UTC'):%d %H}Z".replace(" ", " ")
+                bars.append(
+                    {
+                        "Market": label,
+                        "Start": start.tz_localize(None),
+                        "End": end.tz_localize(None),
+                        "Label": f"{label} window {start:%H:%M}–{end:%H:%M}",
+                    }
+                )
+    for event_label, weekday, clock in cfg.FORECAST_TIMELINE_EVENTS:
+        if weekday is not None and home_day.weekday() != weekday:
+            continue
+        start = pd.Timestamp(f"{home_day.date()} {clock}").tz_localize(home_timezone)
+        end = start + pd.Timedelta(minutes=30)
+        lookup.setdefault(event_label, []).append((start, end))
+        bars.append(
+            {
+                "Market": event_label,
+                "Start": start.tz_localize(None),
+                "End": end.tz_localize(None),
+                "Label": f"{event_label} {clock}",
+            }
+        )
+    rows: List[Dict[str, Any]] = []
+    for label, intervals in lookup.items():
+        intervals = sorted(intervals)
+        current = next(((s, e) for s, e in intervals if s <= generation < e), None)
+        today_segments = [(s, e) for s, e in intervals if e > day_start and s < day_end]
+        if current:
+            status = "Publishing"
+            nxt = min((e for _, e in intervals if e > generation), default=None)
+            next_text = f"window ends {nxt:%H:%M}" if nxt is not None else "—"
+            window_text = f"{current[0]:%H:%M}–{current[1]:%H:%M}"
+        elif today_segments:
+            status = "—"
+            upcoming = next(((s, e) for s, e in intervals if s > generation), None)
+            if upcoming and upcoming[0].date() == home_day.date():
+                next_text = f"next {upcoming[0]:%H:%M} (in {int((upcoming[0] - generation).total_seconds() // 3600)}h {int(((upcoming[0] - generation).total_seconds() % 3600) // 60)}m)"
+                status = "Waiting"
+            else:
+                next_text = "tomorrow"
+            first, last = today_segments[0], today_segments[-1]
+            window_text = f"{first[0]:%H:%M}–{last[1]:%H:%M} ({len(today_segments)}x)"
+        else:
+            status, window_text, next_text = "—", "—", "—"
+        rows.append(
+            {
+                "Source": label,
+                "Window": window_text,
+                "Status": status,
+                "Next": next_text,
+            }
+        )
+    return pd.DataFrame(bars), pd.DataFrame(rows)
+
+
+def section_forecast_timeline(win: Window) -> List:
+    """When new forecast vintages and market-moving releases land today, Berlin time.
+
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+
+    Returns:
+        List: List of output flowables or records described above.
+    """
+    timezone = cfg.TIMEZONE
+    generation = pd.Timestamp.now(tz=timezone).tz_localize(None)
+    sessions, summary = _forecast_timeline(win["today"], generation, timezone)
+    output: List = [
+        st.heading(
+            "Forecast Update Timeline",
+            f"Model dissemination windows and market events today ({win['today']:%a %d %b %Y}), {timezone}",
+        )
+    ]
+    if sessions.empty:
+        output.append(st.note("No forecast windows computed for today."))
+        return output
+    output.append(
+        *_chart_or_note(
+            st.session_strip_chart(sessions, now=generation, origin=win["today"]),
+            "ForecastTimeline.png",
+            height=90 + 30 * sessions["Market"].nunique(),
+        )
+    )
+    if not summary.empty:
+        output.append(
+            st.build_table(
+                summary,
+                st.table_style_eurex_events,
+                col_widths=[200, 130, 70, 87],
+            )
+        )
+    output.append(
+        st.note(
+            "Windows are typical dissemination ranges after each UTC cycle (ECMWF IFS/GFS/ICON), "
+            "converted to Berlin time; provider ingest (Open-Meteo, Energy-Charts, Energy Quantified) "
+            "adds lag and delays happen. Fixed events: EPEX auctions, EIA Wed/Thu, CFTC Fri."
+        )
+    )
+    output.append(
+        st.source_note(
+            "ECMWF dissemination schedule; NCEP GFS production stats; DWD ICON via Open-Meteo; EPEX SPOT / EIA / CFTC published times."
+        )
+    )
+    return output
+
+
+def section_event_risk(win: Window) -> List:
+    """What can move energy this week: fixtures, macro releases and expiries, Berlin time.
+
+    Args:
+        win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
+
+    Returns:
+        List: List of output flowables or records described above.
+    """
+    events = MACRO.get_event_risk(start_date=win["today"], keywords=cfg.ENERGY_EVENT_KEYWORDS)
+    heading = st.heading(
+        "Event Risk: This Week",
+        f"Energy-moving releases and expiries, times {cfg.TIMEZONE}; *** top importance",
+    )
+    if events.empty:
+        return [
+            heading,
+            st.note("No energy-relevant events or expiries in the coming week."),
+            st.source_note("TradingView economic calendar; EIA / CFTC / CME schedules."),
+        ]
+    shown = events[["Date", "Time", "Event", "Group", "Imp"]].copy()
+    bullets: List[str] = []
+    expiries = events[events["Group"] == "Expiry"]
+    if not expiries.empty:
+        bullets.append(
+            "<b>Expiries this week:</b> "
+            + "; ".join(f"{r['Event']} ({r['Date']} {r['Time']})" for _, r in expiries.iterrows())
+            + " — roll/positioning effects can distort spreads into the close."
+        )
+    fixtures = events[events["Group"] == "Energy fixture"]
+    if not fixtures.empty:
+        bullets.append(
+            "<b>Energy fixtures:</b> "
+            + "; ".join(f"{r['Event']} {r['Date']} {r['Time']}" for _, r in fixtures.iterrows())
+            + "."
+        )
+    top_events = events[events["Imp"] == "***"]
+    if not top_events.empty:
+        bullets.append(
+            "<b>Top-importance macro:</b> "
+            + "; ".join(f"{r['Event']} ({r['Date']} {r['Time']})" for _, r in top_events.iterrows())
+            + "."
+        )
+    return [
+        heading,
+        st.build_table(
+            shown,
+            st.table_style_econ_releases,
+            col_widths=[72, 44, 250, 84, 37],
+            wrap_cols=["Event"],
+        ),
+        *st.bullets(bullets),
+        st.note(
+            "Weekly energy fixtures: EIA petroleum Wed 10:30 ET, EIA gas Thu 10:30 ET, "
+            "CFTC Friday 15:30 ET, Baker Hughes Friday 13:00 ET (shown in Berlin time). "
+            "WTI last trading = 3 US business days before the 25th of the prior month; "
+            "Henry Hub = 3 business days before the 1st of the delivery month (CME specs)."
+        ),
+        st.source_note("TradingView economic calendar; EIA / CFTC / CME published schedules."),
     ]
 
 
@@ -1094,6 +1715,85 @@ def section_energy_risk(win: Window) -> List:
             "range position: 0 = 52-week low, 100 = 52-week high."
         ),
     ]
+    try:
+        vol_surface = MARKET.get_options_vol_surface()
+        vol_shown = _fmt_cols(
+            vol_surface,
+            {
+                "ATM IV 30d %": "{:.1f}",
+                "25D skew (pp)": "{:+.1f}",
+                "IV front %": "{:.1f}",
+                "IV back %": "{:.1f}",
+                "Expected 1d %": "{:+.1f}%",
+            },
+        )
+        out += [
+            Spacer(1, 6),
+            st.note("<b>Options-implied volatility</b> (30-day ATM, free delayed feed)"),
+            st.build_table(
+                vol_shown,
+                st.table_style_eurex_events,
+                col_widths=_equal_widths(vol_shown, 90),
+            ),
+            st.source_note(
+                "CondorEdge free options surface (delayed, RTH-settled IV; attribution required). "
+                "Compare with realised vol above: IV above realised vol = insurance premium / event risk priced in."
+            ),
+        ]
+    except Exception as exc:  # noqa: BLE001 - vol surface is optional context
+        logger.info("Options vol surface skipped: %s", exc)
+    try:
+        detail = MARKET.get_options_vol_detail()
+        tenor_rows: List[Dict[str, Any]] = []
+        cone_rows: List[Dict[str, Any]] = []
+        for asset_key, payload in detail.items():
+            label = payload.get("short_label", asset_key)
+            for tenor in payload.get("tenors") or []:
+                tenor_rows.append(
+                    {
+                        "Asset": label,
+                        "Tenor": tenor.get("label"),
+                        "ATM IV %": tenor.get("atm_vol_pct"),
+                        "25D skew (pp)": tenor.get("rr_25d_pct"),
+                        "VRP (pp)": pd.to_numeric(tenor.get("atm_vol_pct"), errors="coerce")
+                        - pd.to_numeric(tenor.get("realized_vol_20d_pct"), errors="coerce")
+                        if pd.notna(tenor.get("atm_vol_pct")) and pd.notna(tenor.get("realized_vol_20d_pct"))
+                        else np.nan,
+                    }
+                )
+            for horizon, cone in (payload.get("one_sigma_cone") or {}).items():
+                cone_rows.append(
+                    {
+                        "Asset": label,
+                        "Horizon": str(horizon).upper(),
+                        "Forward": cone.get("forward"),
+                        "±1σ low": cone.get("low"),
+                        "±1σ high": cone.get("high"),
+                        "Move %": cone.get("move_pct"),
+                    }
+                )
+        if tenor_rows:
+            tenor_frame = _fmt_cols(
+                pd.DataFrame(tenor_rows),
+                {"ATM IV %": "{:.1f}", "25D skew (pp)": "{:+.1f}", "VRP (pp)": "{:+.1f}"},
+            )
+            out += [
+                Spacer(1, 6),
+                st.note("<b>IV term structure &amp; event premium</b> (7d vs 30d ATM; VRP = IV − 20d realised vol, pp)"),
+                st.build_table(tenor_frame, st.table_style_eurex_events, col_widths=_equal_widths(tenor_frame, 80)),
+            ]
+        if cone_rows:
+            cone_frame = _fmt_cols(
+                pd.DataFrame(cone_rows),
+                {"Forward": "{:,.2f}", "±1σ low": "{:,.2f}", "±1σ high": "{:,.2f}", "Move %": "{:.1f}%"},
+            )
+            out += [
+                Spacer(1, 6),
+                st.note("<b>Expected-move cones</b> (±1σ from the options surface; event windows inherit the nearest tenor)"),
+                st.build_table(cone_frame, st.table_style_eurex_events, col_widths=_equal_widths(cone_frame, 80)),
+            ]
+    except Exception as exc:  # noqa: BLE001 - vol detail is optional context
+        logger.info("Options vol detail skipped: %s", exc)
     # Show the VIX level against its own trailing distribution so the current
     # reading has context beyond a single point-in-time quote.
     vix_history = MARKET.get_price_history(
@@ -1259,10 +1959,50 @@ def section_curve_structure(win: Window) -> List:
                 col_widths=_equal_widths(summary, 130),
             )
         ]
+    try:
+        liquidity_frames = [
+            MARKET.get_contract_liquidity(root, label)
+            for label, root in cfg.COMMODITY_FUTURES.items()
+        ]
+        liquidity = pd.concat([f for f in liquidity_frames if not f.empty], ignore_index=True)
+        if not liquidity.empty:
+            shown_liq = _fmt_cols(
+                liquidity[["Market", "Contract", "Close", "Volume", "Volume 5d avg", "Share %"]],
+                {"Close": "{:,.2f}", "Volume": "{:,.0f}", "Volume 5d avg": "{:,.0f}", "Share %": "{:.1f}%"},
+            )
+            out += [
+                Spacer(1, 6),
+                st.note("<b>Contract liquidity &amp; roll state</b> (Yahoo individual-contract volume; OI not exposed by this feed)"),
+                st.build_table(
+                    shown_liq,
+                    st.table_style_eurex_events,
+                    col_widths=_equal_widths(shown_liq, 90),
+                ),
+            ]
+    except Exception as exc:  # noqa: BLE001 - liquidity context is optional
+        logger.info("Contract liquidity skipped: %s", exc)
+    try:
+        eq_liq = EQ.get_settlement_liquidity()
+        if not eq_liq.empty:
+            shown_eq = _fmt_cols(
+                eq_liq[["Market", "Contract", "Settlement", "Volume", "Open Interest", "OI share %"]],
+                {"Settlement": "{:,.2f}", "Volume": "{:,.0f}", "Open Interest": "{:,.0f}", "OI share %": "{:.1f}%"},
+            )
+            out += [
+                Spacer(1, 6),
+                st.note("<b>EQ listed-contract liquidity</b> (settlement, volume and open interest by listed month)"),
+                st.build_table(
+                    shown_eq.head(24),
+                    st.table_style_eurex_events,
+                    col_widths=_equal_widths(shown_eq, 90),
+                ),
+            ]
+    except Exception as exc:  # noqa: BLE001 - EQ liquidity is optional
+        logger.info("EQ contract liquidity skipped: %s", exc)
     return out + [
         st.source_note(
             "Yahoo Finance (NYMEX contracts); weekly changes compare with the close five trading sessions earlier where available. Missing contracts are omitted. M12 uses the last listed contract if fewer than 12 are available. Contango = deferred contracts above front "
-            "(storage / weak prompt demand); backwardation = tight prompt market."
+            "(storage / weak prompt demand); backwardation = tight prompt market. Yahoo exposes no per-contract OI; EQ OI is shown where subscribed."
         )
     ]
 
@@ -1277,6 +2017,14 @@ def section_us_fundamentals(win: Window) -> List:
         List: List of output flowables or records described above.
     """
     summary = FUNDAMENTALS.get_eia_summary()
+    try:
+        calendar = MACRO.get_economic_calendar(start_date=win["today"] - pd.Timedelta(days=7), coming_days=8)
+    except Exception as exc:  # noqa: BLE001 - surprise column is optional
+        logger.info("EIA surprise calendar unavailable: %s", exc)
+        calendar = pd.DataFrame()
+    surprises = FUNDAMENTALS.get_eia_surprises(summary, calendar)
+    if not surprises.empty:
+        summary = summary.merge(surprises[["Series", "Consensus", "Surprise"]], on="Series", how="left")
     shown = _fmt_cols(
         summary,
         {
@@ -1284,6 +2032,8 @@ def section_us_fundamentals(win: Window) -> List:
             "w/w": "{:+,.1f}",
             "5y avg": "{:,.1f}",
             "vs 5y avg %": "{:+.1f}%",
+            "Consensus": "{:+,.1f}",
+            "Surprise": "{:+,.1f}",
         },
     )
     out: List = [
@@ -1294,6 +2044,13 @@ def section_us_fundamentals(win: Window) -> List:
             shown, st.table_style_eurex_events, col_widths=_equal_widths(shown, 140)
         ),
     ]
+    if not surprises.empty:
+        out.append(
+            st.note(
+                "<b>Surprise:</b> actual weekly change minus TradingView consensus (same units). "
+                "Negative = tighter than expected (long-friendly); positive = looser than expected."
+            )
+        )
     for label in cfg.EIA_BAND_SERIES:
         try:
             unit = cfg.EIA_SERIES[label][3]
@@ -1562,7 +2319,8 @@ def section_positioning(win: Window) -> List:
                 st.build_table(
                     shown_esma,
                     st.table_style_eurex_events,
-                    col_widths=_equal_widths(shown_esma, 150),
+                    col_widths=[128, 30, 58, 40, 32, 40, 40, 42, st.CONTENT_WIDTH - 410],
+                    wrap_cols=["Contract"],
                 ),
                 *chart_flowables,
                 st.note(
@@ -1764,7 +2522,7 @@ def section_news(win: Window) -> List:
 
 
 def section_eurex_events(win: Window) -> List:
-    """Eurex last-trading-day events of the current month.
+    """Eurex last-trading-day events of the configured instruments over the coming weeks.
 
     Args:
         win (Window): Report-window dictionary with the issue date, calendar week, and look-back dates.
@@ -1772,12 +2530,18 @@ def section_eurex_events(win: Window) -> List:
     Returns:
         List: List of output flowables or records described above.
     """
-    events = NEWS.get_eurex_events(win["day_start_tz"], win["horizon_end_tz"])
-    out = [st.heading("Eurex Events: Last Trading Day")]
+    horizon_end = win["day_start_tz"] + pd.Timedelta(days=cfg.EUREX_EVENT_HORIZON_DAYS)
+    events = NEWS.get_eurex_events(win["day_start_tz"], horizon_end)
+    out = [
+        st.heading(
+            "Eurex Events: Last Trading Day",
+            f"Configured instruments, next {cfg.EUREX_EVENT_HORIZON_DAYS} days",
+        )
+    ]
     return out + (
         [st.build_table(events, st.table_style_eurex_events)]
         if not events.empty
-        else [st.note("No relevant expiries in the next days.")]
+        else [st.note(f"No relevant expiries in the next {cfg.EUREX_EVENT_HORIZON_DAYS} days.")]
     )
 
 
@@ -2225,7 +2989,7 @@ def section_eq_forecasts(win: Window) -> List:
                 "colors": [cfg.BRAND_COLOR],
             }
         )
-    return [
+    output: List = [
         st.heading(
             "Power: Energy Quantified Forecasts", "Latest forecast run, Germany"
         ),
@@ -2234,8 +2998,36 @@ def section_eq_forecasts(win: Window) -> List:
             "EqForecasts.png",
             height=180 * len(panels) + 80,
         ),
-        st.source_note("Energy Quantified. Values in MWh/h shown as GW."),
     ]
+    try:
+        _, revisions = EQ.get_forecast_revisions(days=cfg.FORECAST_REVISION_DAYS)
+        if not revisions.empty:
+            shown_rev = revisions.copy()
+            shown_rev["Latest issued"] = pd.to_datetime(shown_rev["Latest issued"]).dt.strftime("%d %b %H:%M")
+            shown_rev["Previous issued"] = pd.to_datetime(shown_rev["Previous issued"]).dt.strftime("%d %b %H:%M")
+            shown_rev = _fmt_cols(
+                shown_rev,
+                {
+                    "Revision avg GW": "{:+.2f}",
+                    "Revision sum GWh": "{:+,.0f}",
+                    "Revision max abs GW": "{:.2f}",
+                },
+            )
+            output += [
+                Spacer(1, 6),
+                st.note(
+                    "<b>Run-to-run revisions</b> (latest minus previous 'ec' instance, "
+                    f"next {cfg.FORECAST_REVISION_DAYS} days; residual = load − wind − solar)"
+                ),
+                st.build_table(
+                    shown_rev,
+                    st.table_style_eurex_events,
+                    col_widths=_equal_widths(shown_rev, 80),
+                ),
+            ]
+    except Exception as exc:  # noqa: BLE001 - revision context is optional
+        logger.info("Forecast revisions skipped: %s", exc)
+    return output + [st.source_note("Energy Quantified. Values in MWh/h shown as GW.") ]
 
 
 def _accuracy_summary(
@@ -3664,6 +4456,10 @@ def section_ram_prices(win: Window) -> List:
 SECTION_BUILDERS: Dict[str, Tuple[str, Callable[[Window], List]]] = {
     "energy_dashboard": ("Energy Dashboard", section_energy_dashboard),
     "energy_bias": ("Directional Bias (Energy)", section_energy_bias),
+    "source_status": ("Source Status & Freshness", section_source_status),
+    "exchange_hours": ("Market Hours", section_exchange_hours),
+    "forecast_timeline": ("Forecast Update Timeline", section_forecast_timeline),
+    "event_risk": ("Event Risk (This Week)", section_event_risk),
     "energy_prices": ("Energy Prices & Performance", section_energy_prices),
     "energy_spreads": ("Energy Spreads", section_energy_spreads),
     "power_dayahead": ("Power: German Day-Ahead", section_power_dayahead),

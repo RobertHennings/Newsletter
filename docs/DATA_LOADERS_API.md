@@ -9,16 +9,21 @@ Yahoo Finance based market data: prices, performance, spreads, futures curves, r
 Settings (override with `Loader(NAME=value)` or take from config.py with `Loader.from_config(cfg)`):
 
 - `ANALYTICS_HISTORY_DAYS` (default: `800`)
+- `BIAS_BACKTEST_COST_BPS` (default: `2.0`)
+- `BIAS_BACKTEST_DAYS` (default: `800`)
+- `BIAS_BACKTEST_HORIZONS` (default: `[5, 20]`)
 - `COMMODITY_CURVE_YEARS` (default: `2`)
+- `CONDOR_OPTIONS_URL` (default: `https://condoredge.com/api/options-surfaces/commodities`)
+- `CONTRACT_LIQUIDITY_MONTHS` (default: `12`)
 - `CORRELATION_DAYS` (default: `90`)
 - `CORRELATION_TICKERS` (default: `{'Brent': 'BZ=F', 'WTI': 'CL=F', 'Heating Oil': 'HO=F', 'RBOB': 'RB=F'`)
-- `ENERGY_BIAS_CURVE_MARKETS` (default: `{'WTI Crude (USD/bbl)': 'Crude Oil (WTI)', 'Henry Hub Gas (US`)
-- `ENERGY_BIAS_POSITIONING_MARKETS` (default: `{'Brent Crude (USD/bbl)': 'Brent (NYMEX)', 'WTI Crude (USD`)
-- `ENERGY_BIAS_STORAGE_SERIES` (default: `{'Brent Crude (USD/bbl)': 'US Crude Stocks ex SPR', 'WTI Crude (`)
+- `ENERGY_BIAS_CURVE_MARKETS` (default: `{'WTI Crude (USD/bbl)': 'Crude Oil (WTI)', 'Henry Hub Gas (USD/MMBtu)'`)
+- `ENERGY_BIAS_POSITIONING_MARKETS` (default: `{'Brent Crude (USD/bbl)': 'Brent (NYMEX)', 'WTI Crude (USD/bbl)': 'WTI`)
+- `ENERGY_BIAS_STORAGE_SERIES` (default: `{'Brent Crude (USD/bbl)': 'US Crude Stocks ex SPR', 'WTI Crude (USD/bb`)
 - `ENERGY_REBASE_DAYS` (default: `90`)
-- `FACTOR_HISTORY_DAYS` (default: `1900`)
-- `FACTOR_TICKERS` (default: configured US-listed long-only factor ETF proxies and SPY)
 - `EURUSD_TICKER` (default: `EURUSD=X`)
+- `FACTOR_HISTORY_DAYS` (default: `1900`)
+- `FACTOR_TICKERS` (default: `{'Small cap': 'IWM', 'Large cap': 'IVV', 'Momentum': 'MTUM', 'Value': `)
 - `FUT_MONTH_DICT` (default: `{'January': 'F', 'February': 'G', 'March': 'H', 'April': 'J', 'May': '`)
 - `MWH_PER_MMBTU` (default: `0.293071`)
 - `SPREAD_HISTORY_DAYS` (default: `180`)
@@ -26,14 +31,18 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 
 | Method | Returns / description |
 |---|---|
+| `get_bias_backtest(ticker_dict: Dict[str, str], days: int \| None = None) -> Tuple[pandas.DataFrame, pandas.DataFrame]` | Walk-forward validation of the bias scorecard's trend core (2x trend sub-score only). |
 | `get_commodity_futures_curve(root: str, label: str, years: int \| None = None, months: Dict[str, str] \| None = None) -> pandas.DataFrame` | Latest and prior-week closes per futures contract with expiry month. |
+| `get_contract_liquidity(root: str, label: str, months: int \| None = None) -> pandas.DataFrame` | Listed-month liquidity state from Yahoo individual contracts: price, volume, share, expiry proxy. |
 | `get_correlation_matrix(days: int \| None = None) -> pandas.DataFrame` | Correlation of daily returns of the configured energy instruments. |
 | `get_curve_structure(curves: Dict[str, pandas.DataFrame]) -> pandas.DataFrame` | Term-structure summary: front price, spread to M3/M6/M12 and annualised 12M roll, shape label. |
-| `get_energy_bias(performance: pandas.DataFrame, risk: pandas.DataFrame, curves: Optional[pandas.DataFrame] = None, positioning: Optional[pandas.DataFrame] = None, storage: Optional[pandas.DataFrame] = None) -> pandas.DataFrame` | Rule-based directional bias per energy future from trend, curve, storage and positioning. |
+| `get_energy_bias(performance: pandas.DataFrame, risk: pandas.DataFrame, curves: pandas.DataFrame \| None = None, positioning: pandas.DataFrame \| None = None, storage: pandas.DataFrame \| None = None) -> pandas.DataFrame` | Rule-based directional bias per energy future from trend, curve, storage and positioning. |
 | `get_energy_spreads(days: int \| None = None) -> pandas.DataFrame` | Daily spread series: 3-2-1 crack (USD/bbl), Brent-WTI (USD/bbl), TTF-Henry Hub (USD/MMBtu). |
-| `get_factor_olympics(days: int \| None = None) -> Tuple[pandas.DataFrame, pandas.DataFrame]` | Five-year adjusted-price indices and return/risk summary, ranked by YTD return. |
+| `get_factor_olympics(days: int \| None = None) -> Tuple[pandas.DataFrame, pandas.DataFrame]` | Return five-year adjusted-price indices and return/risk rankings for configured factor ETF proxies. |
 | `get_futures_tickers(root: str, years: int, months: Dict[str, str] \| None = None) -> List[str]` | Yahoo tickers (e.g. CLF27.NYM) for all contracts from next month on, for `years` years. |
 | `get_market_risk_table(ticker_dict: Dict[str, str]) -> pandas.DataFrame` | Per instrument: price, 20d realised vol (annualised), its 2y percentile, 52w range position, 50d MA gap. |
+| `get_options_vol_detail(assets: Sequence[str] \| None = None) -> Dict[str, Dict[str, Any]]` | Full CondorEdge payloads keyed by asset (tenors, smile, cones, OI fields). |
+| `get_options_vol_surface(assets: Sequence[str] \| None = None) -> pandas.DataFrame` | Options-implied vol snapshot (CondorEdge free feed): 30d ATM IV, 25D skew, expected 1d move. |
 | `get_performance_table(ticker_dict: Dict[str, str]) -> pandas.DataFrame` | Price plus 1-day / 7-day / 30-day / year-to-date percentage change per instrument. |
 | `get_price_history(ticker_dict: Dict[str, str], days: int) -> pandas.DataFrame` | Daily closes for the last `days` calendar days; columns = display names, forward-filled. |
 | `get_rebased_prices(ticker_dict: Dict[str, str], days: int \| None = None) -> pandas.DataFrame` | Long frame (Date, Instrument, Index) with every series rebased to 100 at the window start. |
@@ -46,6 +55,7 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 
 - `BIS_URL` (default: `https://stats.bis.org/api/v2/data/dataflow/BIS/WS_CBPOL/1.0`)
 - `CENTRAL_BANK_AREAS` (default: `{'Euro area (ECB)': 'XM', 'United States (Fed)': 'US', 'United Kingdom`)
+- `CENTRAL_BANK_FRED_SERIES` (default: `{'United Kingdom (BoE)': 'IRSTCI01GBM156N', 'Japan (BoJ)': 'IRSTCI01JP`)
 - `CENTRAL_BANK_HISTORY_DAYS` (default: `900`)
 - `COMING_DAYS` (default: `2`)
 - `COUNTRIES` (default: `['USA', 'Europe', 'China', 'Russia']`)
@@ -55,16 +65,16 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 - `CREDIT_RATING_URL` (default: `https://en.wikipedia.org/wiki/List_of_countries_by_credit_rating`)
 - `CURVE_FLAT_BP` (default: `10.0`)
 - `CURVE_SPREADS` (default: `{'2s10s': ('2Y', '10Y'), '5s30s': ('5Y', '30Y'), '3m10y': ('3M', '10Y'`)
+- `ECB_CISS_FALLBACK_URL` (default: `https://api.db.nomics.world/v22/series/ECB/CISS/D.U2.Z0Z.4F.EC.SS_CIN.`)
+- `ECB_CISS_URL` (default: `https://data-api.ecb.europa.eu/service/data/CISS/D.U2.Z0Z.4F.EC.SS_CIN`)
 - `ECB_CURVE_MATURITIES` (default: `['3M', '6M', '1Y', '2Y', '3Y', '5Y', '7Y', '10Y', '15Y', '20Y', '30Y']`)
 - `ECB_YIELD_CURVE_URL` (default: `https://data-api.ecb.europa.eu/service/data/YC/B.U2.EUR.4F.G_N_A.SV_C_`)
-- `ECB_CISS_URL` (default: `https://data-api.ecb.europa.eu/service/data/CISS/D.U2.Z0Z.4F.EC.SS_CIN.IDX`)
-- `ECB_CISS_FALLBACK_URL` (default: DBnomics mirror of the ECB CISS series; used if ECB blocks the request)
-
-`get_ecb_stress_indicator(years=5, url=None)` returns a daily `Date`, `CISS` frame for the ECB's euro-area New Composite Indicator of Systemic Stress; higher values indicate higher systemic stress.
 - `ECONOMIC_CALENDAR_URL` (default: `https://economic-calendar.tradingview.com/events`)
+- `ENERGY_EVENT_KEYWORDS` (default: `['crude', 'oil', 'gas', 'gasoline', 'distillate', 'eia', 'opec', 'bake`)
 - `EUREX_DELIVERABLE_BONDS_URL` (default: `https://www.eurex.com/resource/blob/2845860/f4985c36fead0455ec7e29334d`)
 - `EUREX_STATS_URL` (default: `https://www.eurex.com/ex-en/data/statistics/market-statistics-online`)
 - `EURIBOR_URL` (default: `https://www.euribor-rates.eu/de/aktuelle-euribor-werte/`)
+- `EVENT_RISK_DAYS` (default: `7`)
 - `FRED_API_KEY_ENV` (default: `FRED_API_KEY`)
 - `FRED_API_URL` (default: `https://api.stlouisfed.org/fred/series/observations`)
 - `FRED_CREDIT_SERIES` (default: `{'US investment grade (ICE BofA OAS)': 'BAMLC0A0CM', 'US high yield (I`)
@@ -76,18 +86,21 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 - `INCLUDE_IMPORTANCE` (default: `['Top', 'Middle']`)
 - `MARKET_WATCH_URL` (default: `https://www.marketwatch.com/investing/`)
 - `MARKET_WATCH_YEARS` (default: `1`)
+- `US_HOLIDAY_DATES` (default: `['2026-01-01', '2026-01-19', '2026-02-16', '2026-05-25', '2026-06-19',`)
 
 | Method | Returns / description |
 |---|---|
-| `get_central_bank_rates(areas: Dict[str, str] \| None = None, days: int \| None = None) -> pandas.DataFrame` | Policy rates of the major central banks from the BIS data portal (free, no key). |
+| `get_central_bank_rates(areas: Dict[str, str] \| None = None, days: int \| None = None) -> pandas.DataFrame` | Policy rates of the major central banks: BIS data portal, with a FRED fallback. |
 | `get_credit_ratings(countries: List[str] \| None = None, url: str \| None = None) -> pandas.DataFrame` | Sovereign long-term ratings (S&P, Fitch, Moody's) with outlooks, parsed from Wikipedia's rating lists. |
 | `get_credit_spreads(series: Dict[str, str] \| None = None) -> pandas.DataFrame` | Corporate credit spreads (option-adjusted, in bp) with 1W / 1M change and the 1-year percentile. |
 | `get_curve_formations() -> pandas.DataFrame` | Curve spreads (2s10s, 5s30s, 3m10y) in bp for the Euro AAA curve (ECB) and US Treasuries (FRED). |
+| `get_ecb_stress_indicator(years: int = 5, url: str \| None = None) -> pandas.DataFrame` | Daily euro-area New Composite Indicator of Systemic Stress (CISS) from the ECB. |
 | `get_ecb_yield_curve(maturities: Sequence[str] \| None = None, url: str \| None = None) -> Tuple[pandas.DataFrame, pandas.DataFrame]` | Euro-area AAA government spot curve from the ECB (free, no key). |
 | `get_economic_calendar(start_date: pandas.Timestamp, countries: List[str] \| None = None, coming_days: int \| None = None, include_importance: List[str] \| None = None, url: str \| None = None) -> pandas.DataFrame` | Upcoming macro releases from the TradingView calendar, filtered by importance. |
 | `get_eurex_daily_stats(url: str \| None = None) -> pandas.DataFrame` | Eurex traded contracts / open interest by product group; 'Total' is numeric. |
 | `get_eurex_deliverable_bonds(url: str \| None = None) -> pandas.DataFrame` | Raw Eurex deliverable bonds + conversion factors (filter with util.filter_deliverable_bonds). |
 | `get_euribor_rates(url: str \| None = None) -> pandas.DataFrame` | Current Euribor fixings. |
+| `get_event_risk(start_date: pandas.Timestamp, days: int \| None = None, keywords: Sequence[str] \| None = None) -> pandas.DataFrame` | Upcoming energy-relevant releases and expiries for the event-risk section. |
 | `get_fred_series(series_id: str, start: str \| None = None) -> pandas.Series` | One FRED series as a float Series indexed by date (no key needed; uses FRED_API_KEY if it is set). |
 | `get_german_bond_issuance(url: str \| None = None) -> pandas.DataFrame` | Upcoming German federal securities auctions (Deutsche Finanzagentur). |
 | `get_market_watch_data(symbol: str, instrument_type: str, end_date: pandas.Timestamp, years: int \| None = None, base_url: str \| None = None) -> pandas.DataFrame` | Daily price history of a MarketWatch 'future' or 'bond' symbol, newest first. |
@@ -107,7 +120,6 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 - `POWER_FUNDAMENTALS_DAYS` (default: `60`)
 - `POWER_GENERATION_DAYS` (default: `14`)
 - `POWER_GENERATION_GROUPS` (default: `{'Wind': ['Wind onshore', 'Wind offshore'], 'Solar': ['Solar'], 'Hydro`)
-- `POWER_CAPACITY_TARGETS_GW` (2030 EEG/WindSeeG reference levels for German solar and wind)
 - `POWER_OUTLOOK_DAYS` (default: `4`)
 - `POWER_STATS_WINDOWS` (default: `[7, 30, 90]`)
 - `SPARK_HISTORY_DAYS` (default: `120`)
@@ -116,20 +128,12 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 |---|---|
 | `get_clean_spark_spread(days: int \| None = None) -> pandas.DataFrame` | Daily German base power vs gas-fired generation cost (EUR/MWh_el). |
 | `get_day_ahead_prices(days_back: int = 2, days_ahead: int = 1) -> pandas.DataFrame` | Hourly day-ahead power prices (EUR/MWh) for the German bidding zone. |
+| `get_installed_power_transition() -> pandas.DataFrame` | Monthly German wind, solar and battery capacity from Energy-Charts. |
 | `get_power_fundamentals(days: int \| None = None) -> pandas.DataFrame` | Hourly German price joined with load, wind+solar and residual load (GW). |
 | `get_power_generation(days: int \| None = None) -> pandas.DataFrame` | Daily average German net generation (GW) per technology group; long format. |
-| `get_installed_power_transition() -> pandas.DataFrame` | Monthly German solar, wind and battery installed capacity, with monthly net changes. Battery energy capacity is in GWh; generation capacity is in GW. |
-| `get_renewable_capture_prices(days: int = 30) -> pandas.DataFrame` | Wind and solar generation-weighted day-ahead capture prices and rates for the latest and prior windows. |
 | `get_power_outlook(days: int \| None = None) -> pandas.DataFrame` | Hourly forecast (GW) for German wind and solar generation, one request per day. |
 | `get_power_price_stats(price: pandas.DataFrame) -> pandas.DataFrame` | Day-ahead statistics over rolling windows: average, p10, p90, max, negative hours, hours > 200. |
-
-## TankerkoenigLoader
-
-Requires `TANKERKOENIG_API_KEY` in `.env`. `get_fuel_price_stats()` returns current national mean and median prices for Super E5, Super E10 and diesel, plus Min/Max if the statistics response supplies them. The current stats endpoint is a snapshot; historical Tankerkönig CSV archives require separate registered archive access.
-
-## InfraNodeFuelLoader
-
-Keyless city fallback for current E5, E10 and diesel prices. `INFRANODE_FUEL_CITY` defaults to `kiel`; `INFRANODE_FUEL_URL` is the city fuel-prices endpoint. `get_fuel_price_stats(city=None)` calculates mean, median, minimum and maximum from open stations returned by InfraNode. The newsletter uses this when the direct Tankerkönig API is unavailable; this is a city snapshot, not a national statistic.
+| `get_renewable_capture_prices(days: int = 30) -> pandas.DataFrame` | Wind and solar day-ahead capture prices and rates for the latest and prior windows. |
 
 ## WeatherDataLoader
 
@@ -188,6 +192,43 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 | `get_lng(region: str = 'EU', days: int \| None = None) -> pandas.DataFrame` | Daily LNG terminal data (ALSI) indexed by gas day. |
 | `get_lng_summary(regions: Sequence[str] \| None = None) -> pandas.DataFrame` | One row per region: latest send-out, 7d / 30d averages, send-out utilisation and tank fill. |
 
+## TankerkoenigLoader
+
+Germany-wide gasoline and diesel price statistics from Tankerkönig.
+
+Settings (override with `Loader(NAME=value)` or take from config.py with `Loader.from_config(cfg)`):
+
+- `STATS_URL` (default: `https://creativecommons.tankerkoenig.de/api/v4/stats`)
+
+| Method | Returns / description |
+|---|---|
+| `get_fuel_price_stats() -> pandas.DataFrame` | Current German mean and median pump prices for Super E5, Super E10 and diesel. |
+
+## InfraNodeFuelLoader
+
+City-level fuel-price snapshot through the keyless InfraNode endpoint.
+
+Settings (override with `Loader(NAME=value)` or take from config.py with `Loader.from_config(cfg)`):
+
+- `INFRANODE_FUEL_CITY` (default: `kiel`)
+- `INFRANODE_FUEL_URL` (default: `https://infranode.dev/api/v1/cities/{city}/fuel-prices`)
+
+| Method | Returns / description |
+|---|---|
+| `get_fuel_price_stats(city: str \| None = None) -> pandas.DataFrame` | Mean and median E5, E10 and diesel prices at open stations in one German city. |
+
+## EuropeanCommissionFuelHistoryLoader
+
+Historical weekly German retail fuel prices from the European Commission.
+
+Settings (override with `Loader(NAME=value)` or take from config.py with `Loader.from_config(cfg)`):
+
+- `HISTORY_URL` (default: `https://energy.ec.europa.eu/document/download/906e60ca-8b6a-44e7-8589-`)
+
+| Method | Returns / description |
+|---|---|
+| `get_fuel_price_history(country: str = 'Germany') -> pandas.DataFrame` | Load weekly historical taxed prices for the available petroleum products. |
+
 ## EntsoeLoader
 
 ENTSO-E Transparency Platform REST API (https://web-api.tp.entsoe.eu/api), one XML endpoint for everything.
@@ -220,7 +261,7 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 | `get_forecast_error(zone: str \| None = None, days_back: int = 7) -> pandas.DataFrame` | Day-ahead forecast vs actual for wind and solar (MW, hourly): columns Wind fc, Wind act, Solar fc, Solar act. |
 | `get_imbalance_prices(zone: str \| None = None, days_back: int = 2) -> pandas.DataFrame` | Imbalance settlement prices (A85) of a control area: columns Time, Imbalance (EUR/MWh, mean of categories). |
 | `get_load_forecast(zone: str \| None = None, days_back: int = 1, days_ahead: int = 2) -> pandas.DataFrame` | Day-ahead total load forecast (MW) and, where published, actual load: columns Time, Forecast MW, Actual MW. |
-| `get_outages(zone: str \| None = None, min_mw: float \| None = None) -> pandas.DataFrame` | Production and generation unit unavailability (A77 and A80, TR 15.1.A&B&C&D) overlapping the next ENTSOE_OUTAGE_DAYS_AHEAD days. |
+| `get_outages(zone: str \| None = None, min_mw: float \| None = None) -> pandas.DataFrame` | Production and generation unit unavailability (A77 and A80) over the configured forward window. |
 | `get_wind_solar_forecast(zone: str \| None = None, days_back: int = 1, days_ahead: int = 2) -> pandas.DataFrame` | Day-ahead wind and solar generation forecast (MW): columns Time, Solar, Wind offshore, Wind onshore, Wind. |
 | `get_zone_price_comparison(zones: Sequence[str] \| None = None, days_back: int = 3, days_ahead: int = 1) -> pandas.DataFrame` | Hourly day-ahead prices of several zones side by side (index Time, one column per zone). |
 
@@ -239,80 +280,92 @@ unavailable name degrades to the best match instead of failing. Use `search_curv
 Settings (override with `Loader(NAME=value)` or take from config.py with `Loader.from_config(cfg)`):
 
 - `EQ_ACTUAL_CURVES` (default: `{'DE wind power': 'DE Wind Power Production MWh/h 15min Actual', 'DE s`)
+- `EQ_EEX_OHLC_CURVES` (default: `{'EEX DE Base': 'DE Futures Power Base EUR/MWh EEX OHLC', 'EEX DE Peak`)
 - `EQ_FORECAST_CURVES` (default: `{'DE wind power': 'DE Wind Power Production MWh/h 15min Forecast', 'DE`)
 - `EQ_FORECAST_DAYS` (default: `7`)
 - `EQ_FORECAST_TAG` (default: `ec`)
 - `EQ_FREQUENCY` (default: `PT1H`)
 - `EQ_HISTORY_DAYS` (default: `14`)
-- `EQ_OHLC_CURVES` (default: configured gas and carbon futures curves)
-- `EQ_EEX_OHLC_CURVES` (default: German EEX Base and Peak futures curves)
-- `EQ_SPOT_SEARCH` (default: German EPEX spot curve search)
+- `EQ_OHLC_CURVES` (default: `{'EEX DE Base': 'DE Futures Power Base EUR/MWh EEX OHLC'}`)
+- `EQ_SPOT_FREQUENCY` (default: `PT1H`)
 - `EQ_SPOT_HISTORY_DAYS` (default: `90`)
+- `EQ_SPOT_SEARCH` (default: `DE Price Spot EUR/MWh EPEX`)
 
 | Method | Returns / description |
 |---|---|
 | `get_actuals_table(curves: Dict[str, str] \| None = None, days_back: int \| None = None) -> pandas.DataFrame` | Several actuals curves side by side (columns Time + one per label, MWh/h); skips unavailable curves. |
 | `get_day_ahead_forecast(curve: str, label: str, days_back: int \| None = None) -> pandas.DataFrame` | What the model said the day before: day-ahead 'relative' forecast issued before 12:00 (columns Time, <label>). |
+| `get_epex_spot_history(days_back: int \| None = None) -> pandas.DataFrame` | Load subscribed German EPEX day-ahead spot prices from the best matching EQ time-series curve. |
 | `get_forecast(curve: str, label: str \| None = None, frequency: str \| None = None) -> pandas.DataFrame` | Latest forecast instance of an INSTANCE curve; columns Time, <label>. |
 | `get_forecast_accuracy(days_back: int \| None = None) -> pandas.DataFrame` | Day-ahead forecast vs actual for every label present in both EQ_FORECAST_CURVES and EQ_ACTUAL_CURVES. |
+| `get_forecast_revisions(days: int = 7) -> Tuple[pandas.DataFrame, pandas.DataFrame]` | Latest vs previous EQ forecast-instance revisions for DE wind, solar and load. |
 | `get_forecast_table(curves: Dict[str, str] \| None = None, frequency: str \| None = None) -> pandas.DataFrame` | Several forecast curves side by side (columns Time + one per label, MWh/h); skips unavailable curves. |
 | `get_forward_curve(curve: str \| None = None) -> pandas.DataFrame` | Latest settlement of every listed contract as one forward curve. |
 | `get_front_month(curve: str \| None = None, days: int = 90, period: str = 'month', front: int = 1) -> pandas.DataFrame` | Settlement history of a continuous front contract of an OHLC curve; columns Time, Settlement. |
-| `get_epex_spot_history(days_back: int \| None = None) -> pandas.DataFrame` | Subscribed German EPEX hourly spot prices; columns Time, EPEX Spot. |
+| `get_settlement_liquidity(months: int = 12) -> pandas.DataFrame` | Listed-month settlement, volume and open interest from EQ OHLC objects. |
+| `get_settlement_summary(days: int = 120) -> pandas.DataFrame` | Latest EQ exchange settlements with 7/30-day changes, one row per configured OHLC curve. |
 | `get_timeseries(curve: str, label: str \| None = None, days_back: int \| None = None, days_ahead: int = 0, frequency: str \| None = None) -> pandas.DataFrame` | Actuals curve (curve_type TIMESERIES) for the last `days_back` days; columns Time, <label>. |
 | `resolve_curve(name_or_query: str, curve_type: str \| None = None) -> str` | Exact curve name for a configured name / search phrase (cached); raises RuntimeError when nothing matches. |
 | `search_curves(query: str, limit: int = 20, only_subscribed: bool \| None = None) -> pandas.DataFrame` | Find curves by free text: columns Name, Type, Area, Frequency, Unit, Subscription. |
 
 ## RebaseEnergyLoader
 
-Fetches German price, load, wind and solar actuals from Rebase Grid. If the configured `RebaseEnergyAPI` key receives
-HTTP 401, the loader retries that request without the key for open-access data. `get_german_power()` skips individual
-series that are unavailable and merges observations by timestamp.
+Fetch European power-system time series from the Rebase Grid API.
+
+Args:
+    None: Configure this loader through ``from_config`` or its uppercase settings.
 
 Settings (override with `Loader(NAME=value)` or take from config.py with `Loader.from_config(cfg)`):
 
+- `REBASE_BASE_URL` (default: `https://grid.rebase.energy/api/v1`)
 - `REBASE_ENTITY` (default: `DE-LU`)
-- `REBASE_PROVIDER` (default: `entsoe`)
 - `REBASE_HISTORY_DAYS` (default: `3`)
-- `REBASE_SERIES` (configured German day-ahead price, load, wind-onshore and solar slugs)
+- `REBASE_PROVIDER` (default: `entsoe`)
+- `REBASE_SERIES` (default: `{'Day-ahead price': 'price.day_ahead.day_ahead_auction_price', 'Load':`)
 
 | Method | Returns / description |
 |---|---|
-| `get_series(slug: str, label: str, days_back: int \| None = None) -> pandas.DataFrame` | One Rebase Grid series with Time and the requested display column. |
-| `get_german_power(days_back: int \| None = None) -> pandas.DataFrame` | Outer-joined German power actuals, retaining each series' available timestamps. |
+| `get_german_power(days_back: int \| None = None) -> pandas.DataFrame` | Merge configured German power prices, load, wind and solar actuals by observation time. |
+| `get_series(slug: str, label: str, days_back: int \| None = None) -> pandas.DataFrame` | Retrieve one Rebase time series, retrying without a rejected key for open-access data. |
 
 ## EnergyFundamentalsLoader
 
-US energy fundamentals: EIA weekly storage / inventories, CFTC managed-money positioning, and ESMA European energy-derivative positions.
+US energy fundamentals: EIA weekly storage / inventories and CFTC managed-money positioning.
 
 Settings (override with `Loader(NAME=value)` or take from config.py with `Loader.from_config(cfg)`):
 
 - `CFTC_HISTORY_YEARS` (default: `3`)
 - `CFTC_MARKETS` (default: `{'WTI (NYMEX)': 'WTI-PHYSICAL - NEW YORK MERCANTILE EXCHANGE', 'Brent `)
 - `CFTC_URL` (default: `https://publicreporting.cftc.gov/resource/72hh-3qpy.json`)
-- `ESMA_COT_HISTORY_YEARS` (default: `3`)
 - `EIA_BAND_YEARS` (default: `5`)
 - `EIA_SERIES` (default: `{'US Crude Stocks ex SPR': ('pet', 'WCESTUS1', 1000.0, 'mb'), 'Cushing`)
 - `EIA_URL` (default: `https://www.eia.gov/dnav/{area}/hist_xls/{series}w.xls`)
+- `ESMA_COT_HISTORY_YEARS` (default: `3`)
 
 | Method | Returns / description |
 |---|---|
 | `get_cftc_positioning(years: int \| None = None) -> pandas.DataFrame` | Managed-money positioning per market, weekly. |
-| `get_esma_energy_positioning(years: int \| None = None) -> pandas.DataFrame` | Weekly energy positioning from `EsmaWeeklyHoldings`, restricted to energy contracts reported on EEX's regulated market (XEER; legacy XEEE) across delivery countries, with financial and commercial net positions as a percentage of open interest. |
 | `get_eia_seasonal_band(label: str, years: int \| None = None) -> pandas.DataFrame` | Current year vs min / max / average of the previous `years` years by ISO week. |
 | `get_eia_series(label: str) -> pandas.Series` | Weekly EIA series (converted to its display unit), indexed by week-ending date. |
 | `get_eia_summary() -> pandas.DataFrame` | Latest weekly level, change vs previous week, and deviation from the 5-year average (same week). |
+| `get_eia_surprises(summary: pandas.DataFrame, calendar: pandas.DataFrame \| None = None) -> pandas.DataFrame` | Latest EIA print vs TradingView consensus (surprise = actual change minus forecast). |
+| `get_esma_energy_positioning(years: int \| None = None) -> pandas.DataFrame` | Fetch ESMA weekly energy-derivative positions through the project ESMA client. |
 | `get_positioning_summary(pos: pandas.DataFrame) -> pandas.DataFrame` | Latest managed-money net position, week-on-week change and 3-year percentile per market. |
 
 ## RamPriceLoader
 
-Daily computer RAM prices: US retail DDR5 kits and DRAM spot chips in USD. The data comes from the free GeniusTechLab JSON feed (upstream: MemoryIndex spot prices and US retail listings), published under CC BY 4.0 with an attribution credit and no API key. The spot series mirror the DRAMeXchange board: DDR5/DDR4 chip session averages in USD per chip.
+Daily computer RAM prices: US retail DDR5 kits and DRAM spot chips in USD.
+
+The data comes from the free GeniusTechLab JSON feed (upstream: MemoryIndex
+spot prices and US retail listings), published under CC BY 4.0 with an
+attribution credit and no API key. The spot series mirror the DRAMeXchange
+board: DDR5/DDR4 chip session averages in USD per chip.
 
 Settings (override with `Loader(NAME=value)` or take from config.py with `Loader.from_config(cfg)`):
 
 - `RAM_PRICE_DAYS` (default: `365`)
 - `RAM_PRICE_HISTORY_URL` (default: `https://geniustechlab.com/data/ram-prices-history.json`)
-- `RAM_PRICE_SERIES` (default: `{'RTL-16G': 'Retail DDR5 16GB module', 'RTL-32G': 'Retail DDR5 32GB k`)
+- `RAM_PRICE_SERIES` (default: `{'RTL-16G': 'Retail DDR5 16GB module', 'RTL-32G': 'Retail DDR5 32GB ki`)
 
 | Method | Returns / description |
 |---|---|
@@ -333,6 +386,7 @@ Settings (override with `Loader(NAME=value)` or take from config.py with `Loader
 - `ENERGY_NEWS_MAX_TOTAL` (default: `24`)
 - `ENERGY_NEWS_TOPICS` (default: `{'Oil & refining': ['oil', 'crude', 'brent', 'opec', 'refinery', 'refi`)
 - `ENERGY_RSS_FEEDS` (default: `{'OilPrice': 'https://oilprice.com/rss/main', 'Rigzone': 'https://www.`)
+- `EUREX_EVENT_HORIZON_DAYS` (default: `30`)
 - `EUREX_FEED_URL` (default: `https://www.eurex.com/ex-en/trade/trading-calendar/2800!tc-rss`)
 - `EUREX_FILTER_MODE` (default: `Instrument`)
 - `EUREX_INSTRUMENTS` (default: `['Three-Month EURIBOR Futures', 'Options on Three-Month EURIBOR Future`)

@@ -399,6 +399,11 @@ class MarketDataLoader(BaseLoader):
         "Quality": "QUAL", "Low volatility": "USMV", "Profitability": "SPHQ",
         "Broad market (benchmark)": "SPY",
     }
+    CONDOR_OPTIONS_URL = "https://condoredge.com/api/options-surfaces/commodities"
+    BIAS_BACKTEST_DAYS = 800
+    BIAS_BACKTEST_COST_BPS = 2.0
+    BIAS_BACKTEST_HORIZONS: List[int] = [5, 20]
+    CONTRACT_LIQUIDITY_MONTHS = 12
     EURUSD_TICKER = "EURUSD=X"
     FUT_MONTH_DICT = {
         "January": "F",
@@ -564,6 +569,170 @@ class MarketDataLoader(BaseLoader):
         close = close.rename(columns={t: n for n, t in ticker_dict.items()})
         return close.ffill().dropna(how="all")
 
+    def _download_ohlcv(self, tickers: List[str], start: pd.Timestamp) -> pd.DataFrame:
+        """Daily OHLCV closes and volumes for individual contracts, flattened to ticker columns.
+
+            Args:
+                tickers (List[str]): Yahoo Finance ticker symbols.
+                start (pd.Timestamp): Inclusive beginning of the requested date or time range.
+
+            Returns:
+                pd.DataFrame: Columns '<ticker> Close' and '<ticker> Volume' where available.
+        """
+        data = yf.download(tickers, start=start, auto_adjust=True, progress=False, group_by="column", threads=True)
+        if data is None or len(getattr(data, "columns", [])) == 0:
+            return pd.DataFrame()
+        index = pd.to_datetime(data.index)
+        if getattr(index, "tz", None) is not None:
+            index = index.tz_localize(None)
+        out = pd.DataFrame(index=index)
+        for ticker in tickers:
+            close = pd.Series(dtype=float)
+            volume = pd.Series(dtype=float)
+            if isinstance(data.columns, pd.MultiIndex):
+                if (ticker, "Close") in data.columns or ("Close", ticker) in data.columns:
+                    key = (ticker, "Close") if (ticker, "Close") in data.columns else ("Close", ticker)
+                    close = data[key]
+                if (ticker, "Volume") in data.columns or ("Volume", ticker) in data.columns:
+                    key = (ticker, "Volume") if (ticker, "Volume") in data.columns else ("Volume", ticker)
+                    volume = data[key]
+            elif len(tickers) == 1 and ticker == tickers[0]:
+                if "Close" in data.columns:
+                    close = data["Close"]
+                if "Volume" in data.columns:
+                    volume = data["Volume"]
+            if close.empty:
+                continue
+            out[f"{ticker} Close"] = pd.to_numeric(close, errors="coerce").reindex(index).values
+            out[f"{ticker} Volume"] = (
+                pd.to_numeric(volume, errors="coerce").reindex(index).values if not volume.empty else np.nan
+            )
+        return out
+
+    def get_contract_liquidity(
+        self, root: str, label: str, months: Optional[int] = None
+    ) -> pd.DataFrame:
+        """Listed-month liquidity state from Yahoo individual contracts: price, volume, share, expiry proxy.
+
+        Open interest is not exposed by Yahoo for these tickers and is returned as NaN;
+        EQ curves supply OI for TTF/EUA/EEX in get_settlement_liquidity().
+
+            Args:
+                root (str): Yahoo futures root (CL, BZ, NG).
+                label (str): Display label assigned to the returned rows.
+                months (Optional[int], optional): Number of listed months to include. Defaults to CONTRACT_LIQUIDITY_MONTHS.
+
+            Returns:
+                pd.DataFrame: Contract, Expiry, Settlement proxy Close, Volume (latest day), Volume 5d avg, Share %, Rank.
+        """
+        months = int(months or self.CONTRACT_LIQUIDITY_MONTHS)
+        tickers = self.get_futures_tickers(root, 3)[:months]
+        if not tickers:
+            return pd.DataFrame(columns=["Market", "Contract", "Expiry", "Close", "Volume", "Volume 5d avg", "Share %", "Rank", "Open Interest"])
+        frame = self._download_ohlcv(tickers, start=pd.Timestamp.now().normalize() - pd.Timedelta(days=45))
+        code_to_month = {code: i for i, code in enumerate(self.FUT_MONTH_DICT.values(), start=1)}
+        rows: List[Dict[str, Any]] = []
+        volumes: Dict[str, float] = {}
+        for ticker in tickers:
+            close_col, vol_col = f"{ticker} Close", f"{ticker} Volume"
+            if close_col not in frame:
+                continue
+            s = frame[close_col].dropna()
+            v = frame[vol_col].dropna() if vol_col in frame else pd.Series(dtype=float)
+            if s.empty:
+                continue
+            stem = ticker.split(".")[0]
+            year, code = 2000 + int(stem[-2:]), stem[-3]
+            month_no = code_to_month.get(code, 1)
+            expiry = pd.Timestamp(year=year, month=month_no, day=1)
+            latest_vol = float(v.iloc[-1]) if not v.empty else np.nan
+            volumes[ticker] = latest_vol if pd.notna(latest_vol) else 0.0
+            rows.append(
+                {
+                    "Market": label,
+                    "Contract": ticker.split(".")[0],
+                    "Expiry": expiry,
+                    "Close": float(s.iloc[-1]),
+                    "Volume": latest_vol,
+                    "Volume 5d avg": float(v.tail(5).mean()) if not v.empty else np.nan,
+                    "Open Interest": np.nan,
+                }
+            )
+        total = sum(volumes.values())
+        rows.sort(key=lambda r: (r["Expiry"]))
+        for rank, row in enumerate(rows, start=1):
+            row["Share %"] = (row["Volume"] / total * 100) if total and pd.notna(row["Volume"]) else np.nan
+            row["Rank"] = rank
+        return pd.DataFrame(rows)
+
+    @cached
+    def get_bias_backtest(
+        self, ticker_dict: Dict[str, str], days: Optional[int] = None
+    ) -> Tuple[pd.DataFrame, pd.DataFrame]:
+        """Walk-forward validation of the bias scorecard's trend core (2x trend sub-score only).
+
+        The full scorecard also uses curve/storage/positioning inputs that cannot be
+        reconstructed historically without look-ahead in this project; this backtest
+        therefore evaluates the tradable trend rule exactly as coded in get_energy_bias:
+        Long when price > 50d MA and 30d momentum > 0, Short when both < 0, else Flat.
+        Signals use the prior close, earn the next close-to-close return, and pay
+        BIAS_BACKTEST_COST_BPS whenever the position changes.
+
+            Args:
+                ticker_dict (Dict[str, str]): Mapping from display names to Yahoo Finance ticker symbols.
+                days (Optional[int], optional): Calendar days of Yahoo history. Defaults to BIAS_BACKTEST_DAYS.
+
+            Returns:
+                Tuple[pd.DataFrame, pd.DataFrame]: (per-instrument stats, daily net strategy returns by instrument).
+        """
+        days = int(days or self.BIAS_BACKTEST_DAYS)
+        prices = self.get_price_history(ticker_dict, days).dropna(axis=1, how="all")
+        horizons = [int(h) for h in self.BIAS_BACKTEST_HORIZONS]
+        stats_rows: List[Dict[str, Any]] = []
+        pnl_columns: Dict[str, pd.Series] = {}
+        cost = float(self.BIAS_BACKTEST_COST_BPS) / 10000.0
+        for name, series in prices.items():
+            s = series.dropna().sort_index()
+            if len(s) < 80:
+                continue
+            ma50 = s.rolling(50).mean()
+            momentum = s.pct_change(30, fill_method=None) * 100
+            signal = pd.Series(0.0, index=s.index)
+            signal[(s > ma50) & (momentum > 0)] = 1.0
+            signal[(s < ma50) & (momentum < 0)] = -1.0
+            position = signal.shift(1).fillna(0.0)
+            gross = position * s.pct_change(fill_method=None)
+            trades = position.diff().abs().fillna(position.abs())
+            net = gross - trades * cost
+            pnl_columns[name] = net
+            active = position != 0
+            wins = (net[active] > 0)
+            wealth = (1 + net.fillna(0)).cumprod()
+            drawdown = wealth / wealth.cummax() - 1
+            row: Dict[str, Any] = {
+                "Instrument": name,
+                "Sample": f"{s.index[0]:%Y-%m-%d}..{s.index[-1]:%Y-%m-%d}",
+                "Obs": len(s),
+                "Active days": int(active.sum()),
+                "Long days": int((position > 0).sum()),
+                "Short days": int((position < 0).sum()),
+                "Hit rate %": wins.mean() * 100 if active.any() else np.nan,
+                "Avg active %": net[active].mean() * 100 if active.any() else np.nan,
+                "Cum. net %": (wealth.iloc[-1] - 1) * 100,
+                "Max DD %": drawdown.min() * 100,
+                "Trades": int((trades > 0).sum()),
+            }
+            for horizon in horizons:
+                forward = s.shift(-horizon) / s - 1
+                aligned = position * forward
+                hit = aligned[active] > 0
+                row[f"Fwd {horizon}d hit %"] = hit.mean() * 100 if active.any() else np.nan
+                row[f"Fwd {horizon}d avg %"] = aligned[active].mean() * 100 if active.any() else np.nan
+            stats_rows.append(row)
+        stats = pd.DataFrame(stats_rows)
+        pnl = pd.DataFrame(pnl_columns).sort_index()
+        return stats, pnl
+
     def get_rebased_prices(self, ticker_dict: Dict[str, str], days: Optional[int] = None) -> pd.DataFrame:
         """Long frame (Date, Instrument, Index) with every series rebased to 100 at the window start.
 
@@ -657,6 +826,71 @@ class MarketDataLoader(BaseLoader):
         return out.dropna(how="all")
 
     @cached
+    def get_options_vol_detail(self, assets: Optional[Sequence[str]] = None) -> Dict[str, Dict[str, Any]]:
+        """Full CondorEdge payloads keyed by asset (tenors, smile, cones, OI fields).
+
+            Args:
+                assets (Optional[Sequence[str]], optional): CondorEdge asset keys. Defaults to WTI, Brent, NG.
+
+            Returns:
+                Dict[str, Dict[str, Any]]: Asset key -> parsed payload (only successful responses).
+        """
+        wanted = list(assets or ["WTI", "BRENT", "NATGAS"])
+        payloads: Dict[str, Dict[str, Any]] = {}
+        for asset in wanted:
+            try:
+                payload = self.http_get(
+                    f"{self.CONDOR_OPTIONS_URL}?asset={asset}", headers={"User-Agent": "Mozilla/5.0"}
+                ).json()
+            except Exception as exc:  # noqa: BLE001 - one asset may be unavailable
+                logger.warning("CondorEdge vol detail '%s' unavailable: %s", asset, exc)
+                continue
+            if isinstance(payload, dict) and payload.get("status") == "ok":
+                payloads[asset] = payload
+        if not payloads:
+            raise RuntimeError("no options vol detail returned")
+        return payloads
+
+    @cached
+    def get_options_vol_surface(self, assets: Optional[Sequence[str]] = None) -> pd.DataFrame:
+        """Options-implied vol snapshot (CondorEdge free feed): 30d ATM IV, 25D skew, expected 1d move.
+
+            Args:
+                assets (Optional[Sequence[str]], optional): CondorEdge asset keys. Defaults to WTI, Brent, NG.
+
+            Returns:
+                pd.DataFrame: Asset, ATM IV 30d %, 25D skew (pp), IV front %, IV back %, Expected 1d %, freshness.
+        """
+        wanted = list(assets or ["WTI", "BRENT", "NATGAS"])
+        rows: List[Dict[str, Any]] = []
+        for asset in wanted:
+            try:
+                payload = self.http_get(
+                    f"{self.CONDOR_OPTIONS_URL}?asset={asset}", headers={"User-Agent": "Mozilla/5.0"}
+                ).json()
+            except Exception as exc:  # noqa: BLE001 - one asset may be unavailable
+                logger.warning("CondorEdge vol surface '%s' unavailable: %s", asset, exc)
+                continue
+            if not isinstance(payload, dict) or payload.get("status") != "ok":
+                continue
+            observed = (payload.get("freshness_meta") or {}).get("observed_at_utc", "")
+            observed_ts = pd.to_datetime(observed, errors="coerce", utc=True)
+            as_of = observed_ts.strftime("%d %b %H:%M") if pd.notna(observed_ts) else str(observed)[:16]
+            rows.append(
+                {
+                    "Asset": payload.get("short_label", asset),
+                    "ATM IV 30d %": payload.get("atm_iv_30d_pct"),
+                    "25D skew (pp)": payload.get("rr_25d_pct"),
+                    "IV front %": payload.get("iv_front_pct"),
+                    "IV back %": payload.get("iv_back_pct"),
+                    "Expected 1d %": payload.get("expected_1d_pct"),
+                    "As of (UTC)": as_of,
+                }
+            )
+        if not rows:
+            raise RuntimeError("no options vol surface returned")
+        return pd.DataFrame(rows)
+
     def get_market_risk_table(self, ticker_dict: Dict[str, str]) -> pd.DataFrame:
         """Per instrument: price, 20d realised vol (annualised), its 2y percentile, 52w range position, 50d MA gap.
 
@@ -865,6 +1099,13 @@ class MacroDataLoader(BaseLoader):
     }
     CENTRAL_BANK_HISTORY_DAYS = 900
     BIS_URL = "https://stats.bis.org/api/v2/data/dataflow/BIS/WS_CBPOL/1.0"
+    CENTRAL_BANK_FRED_SERIES = {
+        "United Kingdom (BoE)": "IRSTCI01GBM156N",
+        "Japan (BoJ)": "IRSTCI01JPM156N",
+        "Switzerland (SNB)": "IRSTCI01CHM156N",
+        "Canada (BoC)": "IRSTCI01CAM156N",
+        "Norway (Norges Bank)": "IRSTCI01NOM156N",
+    }
     CREDIT_RATING_COUNTRIES = ["Germany", "France", "Italy", "United States", "United Kingdom", "Japan"]
     CREDIT_RATING_URL = "https://en.wikipedia.org/wiki/List_of_countries_by_credit_rating"
     CREDIT_RATING_AGENCIES = {"Standard": "S&P", "Fitch": "Fitch", "Moody": "Moody's"}
@@ -881,6 +1122,19 @@ class MacroDataLoader(BaseLoader):
     }
     FRED_US_CURVE = {"3M": "DGS3MO", "2Y": "DGS2", "5Y": "DGS5", "10Y": "DGS10", "30Y": "DGS30"}
     COMING_DAYS = 2
+    EVENT_RISK_DAYS = 7
+    ENERGY_EVENT_KEYWORDS: List[str] = [
+        "crude", "oil", "gas", "gasoline", "distillate", "eia", "opec",
+        "baker hughes", "rig", "energy", "refinery", "heating", "hydrogen",
+    ]
+    US_HOLIDAY_DATES: List[str] = [
+        "2026-01-01", "2026-01-19", "2026-02-16", "2026-05-25", "2026-06-19",
+        "2026-07-03", "2026-09-07", "2026-10-12", "2026-11-11", "2026-11-26",
+        "2026-11-27", "2026-12-24", "2026-12-25",
+        "2027-01-01", "2027-01-18", "2027-02-15", "2027-05-31", "2027-06-18",
+        "2027-07-05", "2027-09-06", "2027-10-11", "2027-11-11", "2027-11-25",
+        "2027-11-26", "2027-12-24", "2027-12-31",
+    ]
     COUNTRIES = ["USA", "Europe", "China", "Russia"]
     COUNTRY_DICT = {
         "USA": "US",
@@ -932,7 +1186,12 @@ class MacroDataLoader(BaseLoader):
     def get_central_bank_rates(
         self, areas: Optional[Dict[str, str]] = None, days: Optional[int] = None
     ) -> pd.DataFrame:
-        """Policy rates of the major central banks from the BIS data portal (free, no key).
+        """Policy rates of the major central banks: BIS data portal, with a FRED fallback.
+
+        The BIS SDMX API (stats.bis.org) is the primary source. If it is unreachable
+        (it returned HTTP 503 in Dec 2026), the US and euro-area rows fall back to
+        exact FRED policy series (fed funds target midpoint, ECB deposit facility)
+        and the remaining banks to IMF 3-month interbank rates on FRED.
 
             Columns: Central bank, Rate %, Previous %, Change (bp), Last change, Latest observation.
 
@@ -949,13 +1208,68 @@ class MacroDataLoader(BaseLoader):
             days = self.CENTRAL_BANK_HISTORY_DAYS
         start = (pd.Timestamp.now() - pd.Timedelta(days=days)).strftime("%Y-%m-%d")
         codes = "+".join(areas.values())
-        raw = self.read_csv_url(f"{self.BIS_URL}/D.{codes}?startPeriod={start}&format=csv")
-        raw["TIME_PERIOD"] = pd.to_datetime(raw["TIME_PERIOD"])
+        try:
+            raw = self.read_csv_url(f"{self.BIS_URL}/D.{codes}?startPeriod={start}&format=csv")
+            raw["TIME_PERIOD"] = pd.to_datetime(raw["TIME_PERIOD"])
+        except Exception as exc:  # noqa: BLE001 - BIS outage: fall back to FRED policy series
+            logger.warning("BIS central-bank rates unavailable (%s); using FRED fallback", exc)
+            return self._central_bank_rates_fred(areas, days)
         rows = []
         for name, code in areas.items():
             s = raw[raw["REF_AREA"] == code].sort_values("TIME_PERIOD").set_index("TIME_PERIOD")["OBS_VALUE"].dropna()
             if s.empty:
                 continue
+            current = float(s.iloc[-1])
+            changed = s[s != current]
+            if changed.empty:
+                previous, when = float("nan"), pd.NaT
+            else:
+                previous = float(changed.iloc[-1])
+                when = s[s.index > changed.index[-1]].index[0]
+            rows.append(
+                {
+                    "Central bank": name,
+                    "Rate %": current,
+                    "Previous %": previous,
+                    "Change (bp)": (current - previous) * 100,
+                    "Last change": when.strftime("%d.%m.%Y") if pd.notna(when) else "n/a",
+                    "Latest observation": s.index[-1].strftime("%d.%m.%Y"),
+                }
+            )
+        return pd.DataFrame(rows)
+
+    def _central_bank_rates_fred(
+        self, areas: Dict[str, str], days: int
+    ) -> pd.DataFrame:
+        """Policy-rate table from FRED series (BIS fallback): exact US/EUR, IMF 3M interbank elsewhere.
+
+            Args:
+                areas (Dict[str, str]): Market areas to include (labels as in CENTRAL_BANK_AREAS).
+                days (int): Number of trailing calendar days to request.
+
+            Returns:
+                pd.DataFrame: Same columns as get_central_bank_rates.
+            """
+        start = (pd.Timestamp.now() - pd.Timedelta(days=days)).strftime("%Y-%m-%d")
+        series_by_name: Dict[str, pd.Series] = {}
+        if "United States (Fed)" in areas:
+            upper = self.get_fred_series("DFEDTARU", start)
+            lower = self.get_fred_series("DFEDTARL", start)
+            series_by_name["United States (Fed)"] = (upper + lower) / 2.0
+        if "Euro area (ECB)" in areas:
+            series_by_name["Euro area (ECB)"] = self.get_fred_series("ECBDFR", start)
+        for name, series_id in self.CENTRAL_BANK_FRED_SERIES.items():
+            if name in areas:
+                try:
+                    series_by_name[name] = self.get_fred_series(series_id, start)
+                except Exception as exc:  # noqa: BLE001 - one missing series must not kill the fallback table
+                    logger.warning("FRED fallback series %s unavailable: %s", series_id, exc)
+        rows = []
+        for name in areas:
+            s = series_by_name.get(name)
+            if s is None or s.empty:
+                continue
+            s = s.sort_index()
             current = float(s.iloc[-1])
             changed = s[s != current]
             if changed.empty:
@@ -1185,6 +1499,147 @@ class MacroDataLoader(BaseLoader):
         cal = cal.rename(columns={"importance": "imp"}).fillna("")
         cal.columns = [c.capitalize() for c in cal.columns]
         return cal.reset_index(drop=True)
+
+    def get_event_risk(
+        self, start_date: pd.Timestamp, days: Optional[int] = None, keywords: Optional[Sequence[str]] = None
+    ) -> pd.DataFrame:
+        """Upcoming energy-relevant releases and expiries for the event-risk section.
+
+        Weekly energy fixtures (EIA petroleum Wed 10:30 ET, EIA gas Thu 10:30 ET,
+        CFTC Commitments of Traders Fri 15:30 ET, Baker Hughes rig count Fri
+        13:00 ET) are generated from these rules and merged with the TradingView
+        calendar's energy-relevant rows. WTI/Henry Hub last trading days follow
+        the CME contract rules on US business days (Mon-Fri minus US holidays).
+
+        Args:
+            start_date (pd.Timestamp): Naive home-timezone start date of the horizon.
+            days (Optional[int], optional): Horizon length in calendar days. Defaults to EVENT_RISK_DAYS.
+            keywords (Optional[Sequence[str]], optional): Energy title keywords. Defaults to ENERGY_EVENT_KEYWORDS.
+
+        Returns:
+            pd.DataFrame: Rows sorted by datetime with Date, Time, Event, Group, Source, Imp columns.
+        """
+        horizon = int(days or self.EVENT_RISK_DAYS)
+        words = list(keywords or self.ENERGY_EVENT_KEYWORDS)
+        start = pd.Timestamp(start_date).normalize()
+        rows: List[Dict[str, Any]] = []
+
+        def add(moment: pd.Timestamp, event: str, group: str, imp: str = "**") -> None:
+            """Append one event row inside the horizon.
+
+            Args:
+                moment (pd.Timestamp): Naive home-timezone event time.
+                event (str): Event label.
+                group (str): Group label (Energy fixture / Macro / Expiry).
+                imp (str): Importance stars.
+
+            Returns:
+                None: None. Appends to the enclosing rows list.
+            """
+            if start <= moment < start + pd.Timedelta(days=horizon):
+                rows.append(
+                    {
+                        "datetime": moment,
+                        "Date": moment.strftime("%a %d %b"),
+                        "Time": moment.strftime("%H:%M"),
+                        "Event": event,
+                        "Group": group,
+                        "Source": "schedule",
+                        "Imp": imp,
+                    }
+                )
+
+        def at(day: pd.Timestamp, clock: str) -> pd.Timestamp:
+            """Combine a date with an HH:MM clock text.
+
+            Args:
+                day (pd.Timestamp): Calendar date.
+                clock (str): Time as HH:MM.
+
+            Returns:
+                pd.Timestamp: Naive datetime on that date.
+            """
+            return day + pd.Timedelta(hours=int(clock[:2]), minutes=int(clock[3:]))
+
+        def us_business_day(day: pd.Timestamp) -> bool:
+            """True for Mon-Fri days that are not US federal holidays (exchange_calendars CMES if present).
+
+            Args:
+                day (pd.Timestamp): Naive date to test.
+
+            Returns:
+                bool: Whether the day is a US business day.
+            """
+            if day.weekday() >= 5:
+                return False
+            try:
+                import exchange_calendars as xcals
+
+                calendar = xcals.get_calendar("CMES")
+                return calendar.is_session(str(day.date()))
+            except Exception:  # noqa: BLE001 - weekday fallback when the library is unavailable
+                return day not in self.US_HOLIDAY_DATES
+
+        fixtures = [
+            (2, "EIA petroleum inventories", "16:30"),
+            (3, "EIA natural gas storage", "16:30"),
+            (4, "CFTC Commitments of Traders", "21:30"),
+            (4, "Baker Hughes rig count", "19:00"),
+        ]
+        for offset in range(horizon + 7):
+            day = start + pd.Timedelta(days=offset)
+            for weekday, label, clock in fixtures:
+                if day.weekday() == weekday:
+                    add(at(day, clock), label, "Energy fixture")
+        try:
+            calendar_frame = self.get_economic_calendar(
+                start_date=start, coming_days=horizon + 1, include_importance=["Top", "Middle"]
+            )
+        except Exception as exc:  # noqa: BLE001 - fixtures and expiries still work without the calendar feed
+            logger.warning("Event risk: TradingView calendar unavailable: %s", exc)
+            calendar_frame = pd.DataFrame()
+        if not calendar_frame.empty and "Title" in calendar_frame.columns:
+            pattern = r"\b(?:" + "|".join(words) + r")\b"
+            for _, row in calendar_frame.iterrows():
+                title = str(row["Title"])
+                if not pd.Series([title]).str.contains(pattern, case=False, regex=True).iloc[0]:
+                    continue
+                lowered = title.lower()
+                if "ex energy" in lowered or "ex food" in lowered:
+                    continue  # e.g. 'PCE ex Food & Energy' has no energy-market content
+                try:
+                    moment = pd.to_datetime(f"{row['Date']} {row['Time']}", format="%d-%m-%y %H:%M")
+                except (TypeError, ValueError):
+                    continue
+                add(moment, title, "Macro", str(row.get("Imp", "**") or "**"))
+        for contract, label in (("CL", "WTI"), ("NG", "Henry Hub")):
+            for month_offset in range(0, 3):
+                base = start.to_period("M").asfreq("M") + month_offset
+                if contract == "CL":
+                    delivery = (base + 1).to_timestamp()
+                    reference = (delivery - pd.offsets.MonthBegin(1)) + pd.Timedelta(days=24)
+                    while not us_business_day(reference):
+                        reference -= pd.Timedelta(days=1)
+                    last_trading = reference
+                    steps = 3
+                else:
+                    delivery = base.to_timestamp()
+                    last_trading = delivery
+                    steps = 3
+                while steps > 0:
+                    last_trading -= pd.Timedelta(days=1)
+                    if us_business_day(last_trading):
+                        steps -= 1
+                add(at(last_trading, "23:00" if contract == "CL" else "20:30"), f"{label} last trading day", "Expiry", "***")
+        events = pd.DataFrame(rows)
+        if events.empty:
+            return events
+        events = (
+            events.drop_duplicates(subset=["datetime", "Event"])
+            .sort_values(["datetime", "Imp"], ascending=[True, False])
+            .reset_index(drop=True)
+        )
+        return events
 
     def get_euribor_rates(self, url: Optional[str] = None) -> pd.DataFrame:
         """Current Euribor fixings.
@@ -1756,6 +2211,56 @@ class EnergyFundamentalsLoader(BaseLoader):
             df = pd.read_excel(BytesIO(raw), sheet_name="Data 1", header=2)
         s = pd.Series(df.iloc[:, 1].values, index=pd.to_datetime(df.iloc[:, 0])).dropna()
         return (s / divisor).rename(label)
+
+    def get_eia_surprises(
+        self, summary: pd.DataFrame, calendar: Optional[pd.DataFrame] = None
+    ) -> pd.DataFrame:
+        """Latest EIA print vs TradingView consensus (surprise = actual change minus forecast).
+
+        The calendar's Forecast column holds the consensus weekly change (e.g. '-1.500M');
+        the actual weekly change comes from the EIA summary's w/w column. Unit scaling
+        (thousands vs millions) varies by series and is normalised per series below.
+
+            Args:
+                summary (pd.DataFrame): Output of get_eia_summary, with Series and w/w columns.
+                calendar (Optional[pd.DataFrame], optional): TradingView calendar frame with Title/Forecast, or None.
+
+            Returns:
+                pd.DataFrame: Series, Actual change, Consensus, Surprise (all in display units).
+        """
+        if calendar is None or calendar.empty or "Title" not in calendar.columns or "Forecast" not in calendar.columns:
+            return pd.DataFrame(columns=["Series", "Actual change", "Consensus", "Surprise"])
+        patterns = {
+            "US Crude Stocks ex SPR": ("crude oil stocks", 1.0),
+            "US Motor Gasoline Stocks": ("gasoline stocks", 1.0),
+            "US Distillate Stocks": ("distillate", 1.0),
+            "US Natural Gas Storage (L48)": ("natural gas storage", 1.0),
+        }
+        by_title: Dict[str, float] = {}
+        for _, row in calendar.iterrows():
+            title = str(row.get("Title", "")).lower()
+            value = to_number(pd.Series([row.get("Forecast", "")])).iloc[0]
+            if pd.isna(value):
+                continue
+            for series_name, (needle, scale) in patterns.items():
+                if needle in title:
+                    by_title[series_name] = float(value) * scale
+                    break
+        rows = []
+        summary_by = summary.set_index("Series") if not summary.empty and "Series" in summary.columns else pd.DataFrame()
+        for series_name, consensus in by_title.items():
+            if series_name not in summary_by.index or "w/w" not in summary_by.columns:
+                continue
+            actual = float(summary_by.loc[series_name, "w/w"])
+            rows.append(
+                {
+                    "Series": series_name,
+                    "Actual change": actual,
+                    "Consensus": consensus,
+                    "Surprise": actual - consensus,
+                }
+            )
+        return pd.DataFrame(rows)
 
     def get_eia_summary(self) -> pd.DataFrame:
         """Latest weekly level, change vs previous week, and deviation from the 5-year average (same week).
@@ -2755,31 +3260,41 @@ class EntsoeLoader(BaseLoader):
                 List[ET.Element]: List of output flowables or records described above.
         """
         params["securityToken"] = self._api_key()
-        for attempt in range(3):
+        resp = None
+        for attempt in range(4):
             resp = requests.get(
                 self.ENTSOE_URL,
                 params=params,
                 headers={"User-Agent": self.HTTP_HEADERS["User-Agent"]},
                 timeout=self.HTTP_TIMEOUT * 3,
             )
-            if resp.status_code in (429, 503) and attempt < 2:
+            # 429/503 and the gateway's 599 (JSON body) are transient; retry them.
+            if resp.status_code in (429, 503, 599) and attempt < 3:
                 time.sleep(5 * (attempt + 1))
                 continue
             break
+        if resp is None:
+            raise RuntimeError("ENTSO-E request failed without a response")
         if resp.status_code == 401:
             raise RuntimeError("ENTSO-E rejected the token (HTTP 401): check ENTSOE_API_KEY and 'Restful API access'")
+        if resp.status_code >= 400:
+            snippet = resp.content[:200].decode("utf-8", "replace").strip()
+            raise RuntimeError(f"ENTSO-E HTTP {resp.status_code}: {snippet or 'no body'}")
         blobs = [resp.content]
         if resp.content[:2] == b"PK":
             import zipfile
 
             with zipfile.ZipFile(BytesIO(resp.content)) as zf:
                 blobs = [zf.read(n) for n in zf.namelist()]
-        roots = [ET.fromstring(b) for b in blobs]
+        try:
+            roots = [ET.fromstring(b) for b in blobs]
+        except ET.ParseError as exc:
+            snippet = resp.content[:200].decode("utf-8", "replace").strip()
+            raise RuntimeError(f"ENTSO-E returned non-XML (HTTP {resp.status_code}): {snippet or exc}") from exc
         first = roots[0]
         if self._strip_ns(first.tag) == "Acknowledgement_MarketDocument":
             reason = next((el.text for el in first.iter() if self._strip_ns(el.tag) == "text"), "unknown reason")
             raise RuntimeError(f"ENTSO-E: {reason}")
-        resp.raise_for_status()
         return roots
 
     def _query(self, **params: Any) -> ET.Element:
@@ -3495,6 +4010,178 @@ class EnergyQuantifiedLoader(BaseLoader):
             raise RuntimeError("no forecast / actual pair available for this key")
         return merged.sort_values("Time").reset_index(drop=True)
 
+    def _eq_latest_contracts(self, curve: str) -> List[Any]:
+        """Latest EQ OHLC objects for one curve.
+
+            Args:
+                curve (str): Vendor curve name or configured identifier.
+
+            Returns:
+                List[Any]: OHLC objects with product/settlement/volume/open_interest attributes.
+        """
+        name = self.resolve_curve(curve, "OHLC")
+        return list(self.client.ohlc.latest(name))
+
+    def get_settlement_liquidity(self, months: int = 12) -> pd.DataFrame:
+        """Listed-month settlement, volume and open interest from EQ OHLC objects.
+
+        Covers EQ_OHLC_CURVES plus EQ_EEX_OHLC_CURVES. EUA on this catalogue uses
+        MDEC (December) contracts rather than monthly maturities; those are kept
+        with their MDEC period label. Missing OI/volume stay NaN.
+
+            Args:
+                months (int, optional): Maximum listed contracts per curve. Defaults to 12.
+
+            Returns:
+                pd.DataFrame: Market, Contract, Period, Expiry, Settlement, Volume, Open Interest, Rank.
+        """
+        rows: List[Dict[str, Any]] = []
+        curve_map = {**self.EQ_OHLC_CURVES, **self.EQ_EEX_OHLC_CURVES}
+        for label, curve in curve_map.items():
+            try:
+                objects = self._eq_latest_contracts(curve)
+            except MissingApiKey:
+                raise
+            except Exception as exc:  # noqa: BLE001 - one curve may be outside the subscription
+                logger.warning("EQ liquidity curve '%s' skipped: %s", label, exc)
+                continue
+            monthly = []
+            for obj in objects:
+                product = getattr(obj, "product", None)
+                period = str(getattr(product, "period", "") or "")
+                if period.upper() not in {"MONTH", "MDEC"}:
+                    continue
+                delivery = pd.Timestamp(getattr(product, "delivery", pd.NaT))
+                if pd.isna(delivery):
+                    continue
+                monthly.append(
+                    {
+                        "Market": label,
+                        "Contract": delivery.strftime("%b-%y") if period.upper() == "MONTH" else f"Dec-{delivery.year} (MDEC)",
+                        "Period": period,
+                        "Expiry": delivery.tz_localize(None) if delivery.tzinfo else delivery,
+                        "Settlement": float(obj.settlement) if getattr(obj, "settlement", None) is not None else np.nan,
+                        "Volume": float(obj.volume) if getattr(obj, "volume", None) is not None else np.nan,
+                        "Open Interest": float(obj.open_interest)
+                        if getattr(obj, "open_interest", None) is not None
+                        else np.nan,
+                    }
+                )
+            monthly.sort(key=lambda r: r["Expiry"])
+            monthly = [r for r in monthly if r["Expiry"] >= pd.Timestamp.now().normalize()]
+            if label.startswith("EEX"):
+                for row in monthly[:months]:
+                    delivery = row["Expiry"].date()
+                    for field_name, column in (("volume", "Volume"), ("open_interest", "Open Interest")):
+                        try:
+                            from energyquantified.data.ohlc import OHLCField
+
+                            ts = self.client.ohlc.load_delivery_as_timeseries(
+                                self.resolve_curve(curve, "OHLC"),
+                                begin=(pd.Timestamp.now().normalize() - pd.Timedelta(days=7)).date(),
+                                end=pd.Timestamp.now().date(),
+                                period="month",
+                                delivery=delivery,
+                                field=getattr(OHLCField, field_name.upper(), field_name),
+                                fill="fill-holes",
+                            )
+                            series = pd.Series([float(v.value) for v in ts.data if getattr(v, "value", None) is not None])
+                            if not series.empty:
+                                row[column] = float(series.iloc[-1])
+                        except Exception:  # noqa: BLE001 - EEX volume/OI stay NaN where the field is unavailable
+                            continue
+            for rank, row in enumerate(monthly[:months], start=1):
+                row["Rank"] = rank
+                total_oi = sum(r["Open Interest"] for r in monthly[:months] if pd.notna(r["Open Interest"]))
+                row["OI share %"] = row["Open Interest"] / total_oi * 100 if total_oi and pd.notna(row["Open Interest"]) else np.nan
+                rows.append(row)
+        if not rows:
+            raise RuntimeError("no EQ listed-contract liquidity returned")
+        return pd.DataFrame(rows)
+
+    def get_forecast_revisions(self, days: int = 7) -> Tuple[pd.DataFrame, pd.DataFrame]:
+        """Latest vs previous EQ forecast-instance revisions for DE wind, solar and load.
+
+        Uses the deterministic 'ec' instances (latest two per curve), aligns them on
+        delivery time, and aggregates the change over the next `days` days plus the
+        residual-load revision implied by the three legs. Units are GW (values /1000
+        from MWh/h), residual revision = load - wind - solar revisions.
+
+            Args:
+                days (int, optional): Forward horizon in days for the aggregate revision. Defaults to 7.
+
+            Returns:
+                Tuple[pd.DataFrame, pd.DataFrame]: (wide hourly latest/previous/revision frame, per-leg summary).
+        """
+        frames: Dict[str, pd.DataFrame] = {}
+        metas: Dict[str, Dict[str, Any]] = {}
+        for label, curve in self.EQ_FORECAST_CURVES.items():
+            name = self.resolve_curve(curve, "INSTANCE")
+            instances = self.client.instances.list(name, tags=[self.EQ_FORECAST_TAG], limit=2)
+            if len(instances) < 2:
+                continue
+            loaded = list(self.client.instances.load(name, tags=[self.EQ_FORECAST_TAG], limit=2))
+            loaded.sort(key=lambda ts: pd.Timestamp(getattr(ts.instance, "issued")), reverse=True)
+            if len(loaded) < 2:
+                continue
+            ordered = [loaded[0].instance, loaded[1].instance]
+            latest_ts, previous_ts = loaded[0], loaded[1]
+            latest = self._to_frame(latest_ts, f"{label} latest").reset_index()
+            previous = self._to_frame(previous_ts, f"{label} previous").reset_index()
+            merged = latest.merge(previous, on="Time", how="inner")
+            if merged.empty:
+                continue
+            frames[label] = merged.set_index("Time")
+            metas[label] = {
+                "latest_issued": pd.Timestamp(ordered[0].issued),
+                "previous_issued": pd.Timestamp(ordered[1].issued),
+                "latest_created": pd.Timestamp(ordered[0].created) if getattr(ordered[0], "created", None) else pd.NaT,
+            }
+        if not frames:
+            raise RuntimeError("no EQ forecast revisions available")
+        wide = pd.concat(frames.values(), axis=1)
+        wide = wide.loc[:, ~wide.columns.duplicated()].sort_index()
+        for label in frames:
+            wide[f"{label} revision GW"] = (wide[f"{label} latest"] - wide[f"{label} previous"]) / 1000.0
+        if {"DE wind power", "DE solar power", "DE consumption"} <= set(frames):
+            wide["Residual load latest GW"] = (
+                wide["DE consumption latest"] - wide["DE wind power latest"] - wide["DE solar power latest"]
+            ) / 1000.0
+            wide["Residual load previous GW"] = (
+                wide["DE consumption previous"] - wide["DE wind power previous"] - wide["DE solar power previous"]
+            ) / 1000.0
+            wide["Residual load revision GW"] = (
+                wide["Residual load latest GW"] - wide["Residual load previous GW"]
+            )
+        horizon_end = wide.index.min() + pd.Timedelta(days=days)
+        window = wide[wide.index < horizon_end]
+        rows: List[Dict[str, Any]] = []
+        for label in frames:
+            col = f"{label} revision GW"
+            meta = metas[label]
+            rows.append(
+                {
+                    "Series": label,
+                    "Latest issued": meta["latest_issued"],
+                    "Previous issued": meta["previous_issued"],
+                    "Revision avg GW": window[col].mean() if col in window else np.nan,
+                    "Revision sum GWh": window[col].sum() if col in window else np.nan,
+                    "Revision max abs GW": window[col].abs().max() if col in window else np.nan,
+                }
+            )
+        if "Residual load revision GW" in wide.columns:
+            rows.append(
+                {
+                    "Series": "Residual load",
+                    "Latest issued": metas["DE wind power"]["latest_issued"],
+                    "Previous issued": metas["DE wind power"]["previous_issued"],
+                    "Revision avg GW": window["Residual load revision GW"].mean(),
+                    "Revision sum GWh": window["Residual load revision GW"].sum(),
+                    "Revision max abs GW": window["Residual load revision GW"].abs().max(),
+                }
+            )
+        return wide.reset_index(), pd.DataFrame(rows)
+
     def get_front_month(
         self, curve: Optional[str] = None, days: int = 90, period: str = "month", front: int = 1
     ) -> pd.DataFrame:
@@ -3559,6 +4246,48 @@ class EnergyQuantifiedLoader(BaseLoader):
         if not rows:
             raise RuntimeError(f"no contracts returned for {name}")
         return pd.DataFrame(rows).sort_values("Start").reset_index(drop=True)
+
+    @cached
+    def get_settlement_summary(self, days: int = 120) -> pd.DataFrame:
+        """Latest EQ exchange settlements with 7/30-day changes, one row per configured OHLC curve.
+
+            Args:
+                days (int, optional): Trailing calendar days of settlement history to fetch. Defaults to 120.
+
+            Returns:
+                pd.DataFrame: Curve, Latest, As of, 7-day %, 30-day %, vs 50-day MA % (exchange settlements).
+        """
+        rows: List[Dict[str, Any]] = []
+        for label, curve in self.EQ_OHLC_CURVES.items():
+            try:
+                hist = self.get_front_month(curve, days=days).set_index("Time")["Settlement"].dropna().sort_index()
+            except MissingApiKey:
+                raise
+            except Exception as exc:  # noqa: BLE001 - one curve may be outside the subscription
+                logger.warning("EQ settlement summary: curve '%s' skipped: %s", label, exc)
+                continue
+            if hist.empty:
+                continue
+            latest_date = hist.index[-1]
+            latest = float(hist.iloc[-1])
+            changes: Dict[int, float] = {}
+            for horizon in (7, 30):
+                reference = hist.loc[: latest_date - pd.Timedelta(days=horizon)]
+                changes[horizon] = pct_change(latest, float(reference.iloc[-1])) if not reference.empty else np.nan
+            ma50 = hist.tail(50).mean()
+            rows.append(
+                {
+                    "Curve": label,
+                    "Latest": latest,
+                    "As of": latest_date,
+                    "7-day %": changes[7],
+                    "30-day %": changes[30],
+                    "vs 50d MA %": pct_change(latest, float(ma50)) if pd.notna(ma50) else np.nan,
+                }
+            )
+        if not rows:
+            raise RuntimeError("no EQ settlement curves available for this key")
+        return pd.DataFrame(rows)
 
     def get_epex_spot_history(self, days_back: Optional[int] = None) -> pd.DataFrame:
         """Load subscribed German EPEX day-ahead spot prices from the best matching EQ time-series curve.
@@ -3650,7 +4379,7 @@ class RebaseEnergyLoader(BaseLoader):
         payload = response.json()
         records = payload
         if isinstance(payload, dict):
-            for key in ("values", "data", "results", "items"):
+            for key in ("points", "values", "data", "results", "items"):
                 if isinstance(payload.get(key), list):
                     records = payload[key]
                     break
@@ -3659,7 +4388,9 @@ class RebaseEnergyLoader(BaseLoader):
         rows = []
         for item in records:
             if isinstance(item, dict):
-                stamp = next((item[k] for k in ("timestamp", "time", "datetime", "date", "start") if k in item), None)
+                stamp = next(
+                    (item[k] for k in ("valid_time", "timestamp", "time", "datetime", "date", "start") if k in item), None
+                )
                 value = next((item[k] for k in ("value", "v", "amount") if k in item), None)
             elif isinstance(item, (list, tuple)) and len(item) >= 2:
                 stamp, value = item[0], item[1]

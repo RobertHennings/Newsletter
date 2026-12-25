@@ -48,6 +48,7 @@ jobs:
           GIE_API_KEY: ${{ secrets.GIE_API_KEY }}
           ENTSOE_API_KEY: ${{ secrets.ENTSOE_API_KEY }}
           EQ_API_KEY: ${{ secrets.EQ_API_KEY }}
+          RebaseEnergyAPI: ${{ secrets.RebaseEnergyAPI }}
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
           TANKERKOENIG_API_KEY: ${{ secrets.TANKERKOENIG_API_KEY }}
         run: python Newsletter.py

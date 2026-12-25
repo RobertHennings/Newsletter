@@ -33,6 +33,10 @@ COVER_KICKER = "DAILY  |  ENERGY & MARKETS"
 ENABLED_SECTIONS = [
     "energy_dashboard",
     "energy_bias",
+    "source_status",
+    "exchange_hours",
+    "forecast_timeline",
+    "event_risk",
     "energy_prices",
     "energy_spreads",
     "energy_risk",
@@ -285,6 +289,7 @@ EUREX_INSTRUMENTS = [
     "fixed income futures",
 ]
 EUREX_FILTER_MODE = "Instrument"  # "Instrument" or "Week"
+EUREX_EVENT_HORIZON_DAYS = 30  # Eurex Events section lookahead (expiries are monthly)
 EUREX_DELIVERABLE_BONDS_URL = (
     "https://www.eurex.com/resource/blob/2845860/f4985c36fead0455ec7e29334d7279c1/"
     "data/deliverable-bonds-and-conversion-factors.csv"
@@ -337,6 +342,7 @@ COUNTRY_DICT = {
     "Saudi Arabia": "SA",
 }
 COMING_DAYS = 2  # economic calendar: today plus this many days (exclusive of the far bound)
+EVENT_RISK_DAYS = 7  # event-risk section horizon (calendar days from today)
 INCLUDE_IMPORTANCE = ["Top", "Middle"]
 IMPORTANCE_MAPPING = {"Top": 1, "Middle": 0, "Less": -1}
 IMPORTANCE_STARS = {1: "***", 0: "**", -1: "*"}
@@ -584,6 +590,77 @@ CFTC_MARKETS = {
 }
 CFTC_PLOT_MARKETS = ["WTI (NYMEX)", "Henry Hub (NYMEX)"]
 CFTC_HISTORY_YEARS = 3
+# Exchange opening hours (regular sessions, no holidays): exchange timezone ->
+# (market label, [(open, close)] in local time). An end <= start crosses midnight;
+# sessions listed under weekday 6 (Sunday) cover the Sunday-evening Globex/ICE re-open.
+EXCHANGE_HOURS = {
+    "Europe/Berlin": [
+        ("EPEX intraday (continuous)", {0: [("00:00", "24:00")], 1: [("00:00", "24:00")], 2: [("00:00", "24:00")], 3: [("00:00", "24:00")], 4: [("00:00", "24:00")], 5: [("00:00", "24:00")], 6: [("00:00", "24:00")]}),
+        ("EEX power futures", {0: [("08:00", "18:00")], 1: [("08:00", "18:00")], 2: [("08:00", "18:00")], 3: [("08:00", "18:00")], 4: [("08:00", "18:00")]}),
+        ("Eurex futures", {0: [("08:00", "22:00")], 1: [("08:00", "22:00")], 2: [("08:00", "22:00")], 3: [("08:00", "22:00")], 4: [("08:00", "22:00")]}),
+        ("Xetra / Euronext / SIX", {0: [("09:00", "17:30")], 1: [("09:00", "17:30")], 2: [("09:00", "17:30")], 3: [("09:00", "17:30")], 4: [("09:00", "17:30")]}),
+    ],
+    "Europe/London": [
+        ("ICE Brent", {0: [("01:00", "23:00")], 1: [("01:00", "23:00")], 2: [("01:00", "23:00")], 3: [("01:00", "23:00")], 4: [("01:00", "23:00")], 6: [("23:00", "24:00")]}),
+        ("LSE", {0: [("08:00", "16:30")], 1: [("08:00", "16:30")], 2: [("08:00", "16:30")], 3: [("08:00", "16:30")], 4: [("08:00", "16:30")]}),
+        ("LME metals (electronic)", {0: [("01:00", "19:00")], 1: [("01:00", "19:00")], 2: [("01:00", "19:00")], 3: [("01:00", "19:00")], 4: [("01:00", "19:00")]}),
+    ],
+    "America/New_York": [
+        ("NYSE / Nasdaq (core)", {0: [("09:30", "16:00")], 1: [("09:30", "16:00")], 2: [("09:30", "16:00")], 3: [("09:30", "16:00")], 4: [("09:30", "16:00")]}),
+        ("US equities overnight (23/5)", {0: [("21:00", "04:00")], 1: [("21:00", "04:00")], 2: [("21:00", "04:00")], 3: [("21:00", "04:00")], 4: [("21:00", "04:00")], 6: [("21:00", "04:00")]}),
+        ("CME Globex (WTI, Henry Hub)", {0: [("18:00", "17:00")], 1: [("18:00", "17:00")], 2: [("18:00", "17:00")], 3: [("18:00", "17:00")], 4: [("18:00", "17:00")], 6: [("18:00", "24:00")], 5: [("00:00", "17:00")]}),
+    ],
+    "Asia/Shanghai": [
+        ("China futures (day)", {0: [("09:00", "15:00")], 1: [("09:00", "15:00")], 2: [("09:00", "15:00")], 3: [("09:00", "15:00")], 4: [("09:00", "15:00")]}),
+        ("China futures (night)", {0: [("21:00", "23:00")], 1: [("21:00", "23:00")], 2: [("21:00", "23:00")], 3: [("21:00", "23:00")], 4: [("21:00", "23:00")]}),
+    ],
+}
+# Intraday deadlines shown under the session strip (time, Berlin-local label).
+EXCHANGE_DEADLINES = [
+    ("12:00", "EPEX SDAC day-ahead gate closure (D-1)"),
+    ("12:45", "EPEX SDAC preliminary results (approx.)"),
+    ("15:00", "EPEX intraday auction IDA 1 closes (D-1)"),
+    ("22:00", "EPEX intraday auction IDA 2 closes (D-1)"),
+]
+# Library-backed calendars (free, offline data): market label -> (library, calendar name).
+# Markets not listed here (and any library failure) fall back to EXCHANGE_HOURS above.
+EXCHANGE_CALENDAR_SOURCES = {
+    "Xetra / Euronext / SIX": ("exchange_calendars", "XETR"),
+    "Eurex futures": ("exchange_calendars", "XEUR"),
+    "EEX power futures": ("exchange_calendars", "XEEE"),
+    "NYSE / Nasdaq (core)": ("exchange_calendars", "XNYS"),
+    "LSE": ("exchange_calendars", "XLON"),
+    "China futures (day)": ("exchange_calendars", "XSHG"),
+    "CME Globex (WTI, Henry Hub)": ("pandas_market_calendars", "CMEGlobex_EnergyAndMetals"),
+    "China futures (night)": ("pandas_market_calendars", "SHFE_PreciousMetals"),
+}
+# Fallback times for markets without a usable library calendar (verified Dec 2026):
+# ICE Brent via the ICE US calendar (20:01–18:00 ET) is used only for holidays,
+# with the London session (01:00–23:00) as the displayed hours.
+EXCHANGE_FALLBACK = {
+    "ICE Brent": ("Europe/London", {0: [("01:00", "23:00")], 1: [("01:00", "23:00")], 2: [("01:00", "23:00")], 3: [("01:00", "23:00")], 4: [("01:00", "23:00")], 6: [("23:00", "24:00")]}),
+    "LME metals (electronic)": ("Europe/London", {0: [("01:00", "19:00")], 1: [("01:00", "19:00")], 2: [("01:00", "19:00")], 3: [("01:00", "19:00")], 4: [("01:00", "19:00")]}),
+    "US equities overnight (23/5)": ("America/New_York", {0: [("21:00", "04:00")], 1: [("21:00", "04:00")], 2: [("21:00", "04:00")], 3: [("21:00", "04:00")], 4: [("21:00", "04:00")], 6: [("21:00", "04:00")]}),
+}
+# Forecast publication windows (UTC dissemination ranges per cycle, converted to Berlin
+# at build time): label -> (cycles in UTC hours, [start offset h, end offset h] after cycle).
+# Sources: ECMWF dissemination schedule; NCEP GFS production stats; DWD ICON via Open-Meteo.
+FORECAST_UPDATE_WINDOWS = {
+    "ECMWF IFS": ([0, 6, 12, 18], (5.75, 7.57)),
+    "GFS": ([0, 6, 12, 18], (3.5, 5.2)),
+    "ICON-EU/D2 (Open-Meteo)": ([0, 3, 6, 9, 12, 15, 18, 21], (1.5, 2.5)),
+}
+# Fixed Berlin-local market events on the timeline: (label, weekday Mon=0..Sun=6 or None, "HH:MM")
+FORECAST_TIMELINE_EVENTS = [
+    ("EPEX SDAC gate closure", None, "12:00"),
+    ("EPEX SDAC results (approx.)", None, "12:45"),
+    ("EPEX IDA 1 closes (D-1)", None, "15:00"),
+    ("EPEX IDA 2 closes (D-1)", None, "22:00"),
+    ("EIA petroleum inventories", 2, "16:30"),
+    ("EIA natural gas storage", 3, "16:30"),
+    ("CFTC Commitments of Traders", 4, "21:30"),
+    ("Baker Hughes rig count", 4, "19:00"),
+]
 # Power analytics (Germany)
 POWER_FUNDAMENTALS_DAYS = 60
 POWER_STATS_WINDOWS = [7, 30, 90]
@@ -693,6 +770,18 @@ EQ_FORWARD_STRIP = {
     "Quarter": 4,
     "Year": 3,
 }  # how many contracts per period type the table shows
+# Industry-grade upgrades: instrument -> EQ settlement curve (front sections prefer
+# exchange settlements over Yahoo proxies when the EQ key/subscription allows).
+SETTLEMENT_CURVE_MAP = {
+    "TTF Gas (EUR/MWh)": "TTF gas",
+    "Carbon ETC (CO2.L)": "EUA carbon",
+}
+BIAS_BACKTEST_DAYS = 800  # trend-core walk-forward history (Yahoo continuous closes)
+BIAS_BACKTEST_COST_BPS = 2.0  # round-trip cost assumption per signal change, in bps of notional
+BIAS_BACKTEST_HORIZONS = [5, 20]  # trading days for forward-return stats
+CONTRACT_LIQUIDITY_MONTHS = 12  # listed months shown per commodity in the liquidity table
+FORECAST_REVISION_DAYS = 7  # horizon for run-to-run revision deltas (EQ instances)
+OPTIONS_EVENT_TAG = "futures"  # placeholder; event premium uses the 7d tenor vs 30d ATM (no event calendar consumed)
 
 # Commodity futures curves (Yahoo): label -> contract root, quoted on NYMEX
 COMMODITY_FUTURES = {"Crude Oil (WTI)": "CL", "Nat. Gas (Henry Hub)": "NG"}

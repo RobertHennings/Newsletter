@@ -41,8 +41,11 @@ Run with the console visible; every section logs `Building section: <name>` and,
 | Energy-Charts power forecast | publishes the current day only | `section_power_outlook` uses Open-Meteo weather (7 days) converted to wind / solar; the Energy-Charts forecast of today is added as a cross-check |
 | EEX / ICE prices | no free API | via Energy Quantified (`eq_futures`) once the key and curve names are set, or a licensed feed, see [API_KEYS.md](API_KEYS.md) |
 | FRED CSV endpoint | blocks browser-like User-Agents (the request then hangs) | `get_fred_series` sends plain python-requests headers; do not "fix" this by setting a browser User-Agent |
+| BIS SDMX API (`stats.bis.org`) | returns HTTP 503 (maintenance page) since Dec 2026; `api.bis.org` times out | `get_central_bank_rates` falls back to FRED (fed funds target midpoint, ECB deposit facility, IMF 3-month interbank for the rest); Sweden's IMF series is discontinued, that row is dropped |
 | Wikipedia rating tables | layout can change | `get_credit_ratings` finds the tables by their section headings; if it fails, check the page |
-| FinNews package | needs `pkg_resources` (setuptools below 81) | `requirements.txt` pins `setuptools<81`; the client also installs a small stand-in if it is missing |
+| FinNews package | needs `pkg_resources` (setuptools below 81) | `requirements.txt` pins `setuptools==80.10.2`; the client also installs a small stand-in if it is missing |
+| CondorEdge options feed | free delayed surface; quota/terms can change | Risk Monitor vol tables are optional-context (section survives without them); attribution required |
+| EQ subscription catalogue | curves outside the subscription return empty/skipped | settlement/liquidity/revision helpers degrade per-curve; Source Status appendix labels Yahoo proxies until EQ coverage widens |
 | Yahoo Finance | unofficial API; occasional gaps and symbol changes | keep `yfinance` current; do not rely on it for settlement prices; carbon (`CO2.L`) is a proxy ETC |
 | EIA `.xls` files | old Excel format (needs `xlrd`) | EIA also offers an API (free key) if the files are ever retired |
 | Weather outlook | simple turbine and PV model, capacities are assumptions | calibrated against Energy-Charts actuals (daily correlation about 0.98, level within roughly 10 to 30 percent); adjust `WIND_CAPACITY_GW`, `SOLAR_CAPACITY_GW` or re-calibrate `WIND_RATED_MS` yearly |
@@ -51,4 +54,8 @@ Run with the console visible; every section logs `Building section: <name>` and,
 
 `python tests/test_key_loaders.py` runs offline tests of the GIE, ENTSO-E and Energy Quantified loaders with mocked
 responses (no keys, no network). Run it after every change to those loaders. The live checklist is in
-[API_KEYS.md](API_KEYS.md#first-live-run-checklist).
+[API_KEYS.md](API_KEYS.md#first-live-run-checklist). The remaining suites (`tests/test_*.py`: bias/backtest,
+liquidity, revisions, vol detail, market hours, forecast timeline, event risk, Eurex events, central-bank
+fallback, RAM) are likewise offline; run them with `for f in tests/test_*.py; do python "$f"; done`.
+Regenerate `docs/DATA_LOADERS_API.md` with `python tools/gen_loader_docs.py` after loader changes — do not
+hand-edit it. Refresh `requirements.txt` pins deliberately (see its header) and re-run a full build afterwards.
